@@ -1,2 +1,198 @@
-# Freelance
-App gestionale per Freelance
+# Freelance Tracker
+
+Gestionale **personale** per il lavoro freelance: attività, tempo, compensi, documenti, pagamenti, spese e opportunità commerciali.
+Web app **mobile‑first** (Android in primo luogo, ottima anche da PC) in **Google Apps Script**, con **Google Sheets** come database reale su Drive.
+Interfaccia in italiano · euro (`1.234,56 €`) · fuso `Europe/Rome`.
+
+> Non è un sostituto della contabilità ufficiale né del commercialista. Le impostazioni fiscali sono scelte tue, configurabili, e non vengono mai dedotte in automatico.
+
+---
+
+## 1. Cosa c'è nel repository
+
+```
+src/                    ← tutto il codice da caricare su Apps Script
+  appsscript.json         manifest (fuso, scope, accesso "solo io")
+  Core.gs                 funzioni pure: arrotondamento, compensi, CSV, date, report
+  Schema.gs               definizione dichiarativa di fogli/colonne/validazioni + impostazioni predefinite
+  Db.gs                   lettura/scrittura Sheets per intestazione, ID, cache, LockService
+  Logic.gs                regole di business: attività, snapshot tariffe, compensi, documenti, pagamenti, spese
+  Timer.gs                cronometro e countdown persistenti
+  Setup.gs                inizializzazione idempotente del database (+ foglio "Riepilogo" con formule)
+  ImportExport.gs         import CSV (anteprima→conferma), export CSV, backup/ripristino JSON
+  Api.gs                  doGet, controllo accessi, dispatcher api(), dashboard e report
+  Index.html, Styles.html, App.html, ViewsA/B/C.html, Boot.html   interfaccia
+test/run.js             76 test automatici della logica server (Node)
+dev/                    simulatore di Apps Script + server locale + prova UI in Chromium
+docs/screens/           schermate dal simulatore locale
+TESTS.md                checklist di collaudo (cosa è verificato e cosa va provato su Google)
+```
+
+**Database collegato:** il foglio *DB Freelance*
+`https://docs.google.com/spreadsheets/d/1SVqeZcN5mjpUhGZw9hK2iJZ-_hMTgTZJJsaYlBU5g5s/edit`
+Il suo ID è già impostato in `src/Db.gs` (`DEFAULT_SPREADSHEET_ID`). Puoi cambiarlo senza toccare il codice con la proprietà di script `SPREADSHEET_ID` (Impostazioni progetto → Proprietà dello script).
+
+---
+
+## 2. Configurazione in 6 passi (circa 10 minuti)
+
+Servono: l'account Google proprietario del foglio (`procuremind.consulting@gmail.com`) e un browser.
+
+### Passo 1 — Crea il progetto Apps Script
+Vai su <https://script.google.com> → **Nuovo progetto** → rinominalo «Freelance Tracker».
+
+### Passo 2 — Carica i file (scegli A oppure B)
+
+**A. Copia e incolla (nessuno strumento da installare)**
+1. Nell'editor, **Impostazioni progetto** (⚙) → spunta **«Mostra il file manifest "appsscript.json" nell'editor»**.
+2. Sostituisci il contenuto di `appsscript.json` con quello di `src/appsscript.json`.
+3. Per ogni file `.gs` di `src/` crea un file **Script** con lo stesso nome (senza estensione: `Core`, `Schema`, `Db`, `Logic`, `Timer`, `Setup`, `ImportExport`, `Api`) e incolla il contenuto. Elimina il `Codice.gs` vuoto.
+4. Per ogni `.html` di `src/` crea un file **HTML** con lo stesso nome (`Index`, `Styles`, `App`, `ViewsA`, `ViewsB`, `ViewsC`, `Boot`) e incolla il contenuto.
+
+**B. Con clasp (consigliato se lo conosci)**
+```bash
+npm i -g @google/clasp
+clasp login
+clasp create --type standalone --title "Freelance Tracker" --rootDir src
+clasp push
+```
+(In alternativa copia `.clasp.json.example` in `.clasp.json` con il tuo `scriptId`.)
+
+### Passo 3 — Autorizza e inizializza il database
+1. Nell'editor scegli la funzione **`inizializzaDatabase`** e premi **Esegui**.
+2. Alla richiesta di autorizzazione: *Verifica autorizzazioni* → scegli il tuo account → *Avanzate* → *Vai a Freelance Tracker (non sicuro)* → **Consenti**.
+   (L'avviso compare perché lo script è tuo e non è stato verificato da Google: è normale per uso personale.)
+3. Al termine, nel registro di esecuzione trovi il link al foglio. La funzione:
+   - crea i fogli `Impostazioni`, `Soggetti`, `Servizi`, `Opportunita`, `Attivita`, `Compensi`, `Documenti`, `Pagamenti`, `Spese`, `Timer`, `ImportLog` e il foglio `Riepilogo` (formule);
+   - scrive intestazioni, formati, convalide e le impostazioni predefinite;
+   - rimuove il foglio vuoto `Foglio1` **solo se è davvero vuoto**;
+   - è **idempotente**: rilanciandola non duplica fogli né righe e non tocca i dati (aggiunge solo ciò che manca, comprese eventuali colonne nuove di versioni future).
+
+   Lo stesso comando è disponibile nell'app: **Importazione ed esportazione → Inizializza / verifica database** (e appare da solo, come schermata iniziale, se il database non è pronto).
+4. Il database resta **vuoto**: nessun dato di esempio, nessuna tariffa inventata.
+
+### Passo 4 — Pubblica la web app
+**Distribuisci → Nuova distribuzione → ⚙ Tipo: App web**
+- **Esegui come:** *Me* (`procuremind.consulting@gmail.com`)
+- **Chi ha accesso:** **Solo io**
+
+Premi **Distribuisci** e copia l'**URL dell'app web** (finisce con `/exec`). Con «Solo io» chiunque altro viene respinto da Google: nessun endpoint anonimo, nessun dato esposto.
+Dopo ogni modifica al codice: **Distribuisci → Gestisci distribuzioni → ✏ → Versione: Nuova versione → Distribuisci** (l'URL resta lo stesso).
+
+### Passo 5 — Aprila dal telefono e aggiungila alla Home (Android)
+1. Apri l'URL `/exec` in **Chrome** sul telefono, accedendo con lo stesso account Google.
+2. Menu ⋮ → **«Aggiungi a schermata Home»** (oppure *Installa app* se compare).
+3. Ti ritrovi un'icona sulla Home che apre direttamente il gestionale.
+
+**Limite onesto sulle PWA:** Apps Script serve la pagina dentro un frame di Google e non permette di pubblicare un `manifest.json` né un *service worker* dalla stessa origine. Quindi l'app è «installabile» come **collegamento a schermata Home**, ma non come PWA completa (niente funzionamento offline, niente notifiche push in background). Sono impostati i meta tag compatibili (`viewport`, `mobile-web-app-capable`). Se in futuro vorrai una PWA vera, serve un hosting esterno per il front‑end; il backend Apps Script resterebbe com'è.
+
+### Passo 6 — (facoltativo) Limitare gli account
+Per un controllo in più, in **Impostazioni progetto → Proprietà dello script** aggiungi `ALLOWED_EMAILS` con gli indirizzi consentiti, separati da virgola. Il proprietario dello script è sempre ammesso.
+
+---
+
+## 3. Uso quotidiano
+
+Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi · Altro), menu laterale con tutte le 11 sezioni su PC.
+
+| Sezione | A cosa serve |
+|---|---|
+| **Dashboard** | Ore oggi/settimana/mese; **compensi maturati**, **da fatturare/documentare**, **documentato**, **da incassare**, **incassato**; spese addebitate/effettive; accantonamento stimato; grafici per settimana e mese; riepiloghi per cliente/committente/servizio; timer in corso. Filtri per periodo, cliente, committente, servizio. |
+| **Attività** | Registro con filtri. Il pulsante **+** apre la scheda rapida: data, orari (la durata si calcola), cliente, committente, servizio, opportunità, compenso. |
+| **Timer** | Cronometro (avvio/pausa/ripresa/stop) e countdown a multipli di 15 min. Allo stop si apre la scheda attività precompilata. |
+| **Clienti e committenti** | Un'unica anagrafica con ruoli (cliente della prestazione, committente, pagatore) e committente predefinito. |
+| **Servizi e tariffe** | Catalogo: oraria / giornaliera / importo fisso / senza compenso diretto; arrotondamento per servizio; trattamento fiscale. |
+| **Opportunità commerciali** | Attività e spese si accumulano; il compenso lo inserisci tu quando lo conosci. |
+| **Compensi, documenti e pagamenti** | Per ogni compenso: documenti emessi e pagamenti (parziali/multipli), saldo residuo automatico. |
+| **Spese e trasferte** | Costo effettivo (facoltativo), importo addebitato, importo riconosciuto: tre dati distinti. |
+| **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
+| **Importazione ed esportazione** | Inizializzazione, import CSV, export CSV, backup/ripristino JSON, registro importazioni. |
+| **Impostazioni** | Accantonamento %, ritenuta %, arrotondamento, metodi di pagamento, categorie, stati documento. |
+
+### Regole di calcolo (tutte verificate dai test)
+- **Durata effettiva** sempre al minuto. **Durata fatturabile** (servizi a ore): `ceil(minuti / 15) × 15` → 1–15 → 15, 16–30 → 30, 31–45 → 45, 46–60 → 60; durata 0 → 0. L'arrotondamento è **per servizio** (0 = nessuno) e non altera mai la durata effettiva.
+- **Tariffa giornaliera** = `tariffa × quantità` (default 1), **importo fisso** = tariffa: nessuna conversione in tariffa oraria e nessun arrotondamento (salvo configurazione esplicita sul servizio).
+- **Snapshot tariffa:** ogni attività conserva la tariffa, la modalità e l'arrotondamento del momento. Cambiare il catalogo **non** modifica le attività storiche; puoi anche impostare una tariffa diversa sulla singola attività.
+- **Importo manuale:** se digiti tu l'importo, resta «manuale» anche alle modifiche successive; «↺ Torna al calcolo automatico» ripristina il calcolo.
+- **Committente ≠ cliente:** il committente è precompilato uguale al cliente (o al committente predefinito del cliente) ma sempre modificabile; l'app mostra «committente uguale al cliente: sì/no». Il **pagatore effettivo** si registra sul singolo pagamento.
+- **Compenso ≠ documento ≠ incasso:** sono tre piani separati. Il metodo di pagamento non determina mai lo stato del documento. Lo stato documento passa a «emesso» da solo solo quando i documenti emessi coprono il compenso (e torna «da emettere» se ne elimini uno); puoi comunque impostarlo a mano.
+- **Nessun doppio conteggio:** un compenso è una riga sola anche con più pagamenti/documenti; una spesa è una riga sola anche se collegata sia ad attività sia ad opportunità.
+- **Maturato vs previsto:** i compensi «previsti» non entrano in maturato/da incassare.
+- **Tariffa oraria effettiva** = compensi maturati ÷ ore effettive. **% tempo fatturabile** = minuti delle attività «fatturabili» ÷ minuti totali.
+- **Accantonamento gestionale** (25% predefinito) = stima interna sul **lordo**, non è un calcolo delle imposte né «utile netto». **Ritenuta** (20% predefinita) applicata **solo** dove la attivi (per servizio o per compenso).
+- **Periodo nei totali:** maturato/documentato/incassato/da incassare riguardano i compensi con **data di maturazione** nel periodo; «incassi ricevuti nel periodo» è mostrato a parte, per data di pagamento.
+
+### Timer
+Lo stato è scritto nel foglio `Timer` come istanti ISO + millisecondi accumulati: il tempo si ricostruisce sempre dagli istanti salvati, quindi regge a sospensione del telefono, chiusura e riapertura della pagina. Un solo timer attivo alla volta (un secondo «Avvia» riprende quello esistente) e ogni timer si può registrare **una sola volta** come attività. Se chiudi dopo lo stop senza salvare, l'app ti propone di registrarlo alla riapertura (entro 7 giorni).
+**Suoni/vibrazione/notifiche del countdown** funzionano solo a pagina aperta e dipendono da dispositivo e permessi del browser: non sono garantiti in background.
+
+---
+
+## 4. Importazione, esportazione e backup
+
+**Importazione CSV** (Soggetti, Servizi, Attività, Pagamenti, Spese):
+1. *Importazione ed esportazione* → scegli la tabella → **scarica il template** (vuoto o con riga di esempio). Le colonne sono documentate nella schermata.
+2. Compila il file (Excel/Fogli → *Salva come CSV*; separatore `;` `,` o tabulazione, accettato anche con BOM). Date `gg/mm/aaaa` o `aaaa-mm-gg`; numeri `12,5` o `12.5`.
+3. Seleziona il file: vedi **anteprima**, colonne riconosciute/ignorate, righe valide, **duplicate** ed **errori con spiegazione**.
+4. **Conferma** (o **Annulla**: finché non confermi non viene scritto nulla). Opzione «Importa solo se non ci sono errori».
+- Si **aggiungono solo nuovi record**: nessuna sovrascrittura silenziosa; i duplicati (per ID oppure per chiave descritta nella schermata) sono segnalati e saltati.
+- I riferimenti (cliente, committente, servizio, opportunità) si indicano **per nome** o per ID; se non esistono la riga è scartata con spiegazione (importa prima i soggetti/servizi).
+- Ogni conferma è registrata in `ImportLog` (data, tabella, file, conteggi, esito).
+
+**Esportazione CSV:** un file per registro (anche Timer), con tutte le colonne e gli ID, in formato `;` con BOM (si apre bene in Excel italiano). I testi che iniziano con `= + @` sono neutralizzati contro la formula‑injection. Spunta «Salva su Drive» per scrivere il file accanto al database invece di scaricarlo.
+
+**Backup JSON completo:** tutte le tabelle + `schema_version`. *Scarica backup* oppure *Salva su Drive* (stessa cartella del database: consigliato, funziona anche se il download del browser fosse bloccato). **Ripristino:** valida schema, enum e riferimenti tra tabelle; se c'è anche un solo errore **non scrive nulla**; altrimenti aggiunge solo i record mancanti (gli ID già presenti restano intatti).
+
+**Non esistono** funzioni per svuotare o azzerare il database, né pulsanti di cancellazione totale. Le singole registrazioni si eliminano solo con conferma e con controlli d'integrità (es. un soggetto usato altrove si imposta «non attivo»; un compenso con pagamenti non si elimina finché i pagamenti ci sono).
+
+---
+
+## 5. Struttura del Google Sheet
+
+Ogni foglio ha una riga di intestazione stabile e ID generati dal sistema (`SOG-1A2B3C4D`, `ATT-…`, ecc.), mai il numero di riga. Le relazioni usano gli ID. L'app legge e scrive **per nome di colonna**: puoi riordinare le colonne o aggiungerne di tue senza rompere nulla.
+
+| Foglio | Contenuto |
+|---|---|
+| `Impostazioni` | chiave / valore / descrizione (aliquote, liste, arrotondamento, versione schema) |
+| `Soggetti` | clienti, committenti, pagatori (ruoli, committente predefinito, attivo) |
+| `Servizi` | catalogo e tariffe, arrotondamento, fiscalità predefinita |
+| `Opportunita` | opportunità commerciali (stato, date, cliente, committente) |
+| `Attivita` | registro tempo, snapshot tariffa, compenso, origine (manuale/timer/importazione) |
+| `Compensi` | compensi maturati/previsti, collegati ad attività e/o opportunità, parametri fiscali |
+| `Documenti` | fatture/ricevute collegate ai compensi (conta solo lo stato «emesso») |
+| `Pagamenti` | incassi parziali/multipli con metodo e pagatore effettivo |
+| `Spese` | costo effettivo, importo addebitato, importo riconosciuto, collegamenti |
+| `Timer` | stato persistente dei timer |
+| `ImportLog` | registro delle importazioni |
+| `Riepilogo` | formule di controllo (database vuoto → zeri, nessun errore) |
+
+Date, orari e ID sono salvati come **testo** (`2026-10-14`, `09:30`) per evitare conversioni automatiche di Sheets; ordinano correttamente in ordine alfabetico.
+Per aggiungere un campo in futuro: aggiungi la colonna in `Schema.gs`, ricarica il codice e rilancia «Inizializza / verifica database».
+
+---
+
+## 6. Sicurezza e affidabilità
+
+- Distribuzione **«Esegui come me» + «Solo io»**; in più `checkAccess_()` a ogni richiesta (e `ALLOWED_EMAILS` opzionale). Nessun segreto o credenziale nel codice.
+- **Ogni scrittura è validata lato server** (tipi, obbligatori, enum, riferimenti, importi ≥ 0, date reali): i controlli dell'interfaccia sono solo comodità.
+- **LockService** su tutte le scritture; **controllo di conflitto** ottimistico (`aggiornato_il`): se un record è stato modificato altrove, il salvataggio viene rifiutato con messaggio chiaro.
+- Scritture su più tabelle con rollback dell'attività se la sincronizzazione del compenso fallisce; timer protetto da duplicati.
+- Errori di rete/autorizzazione mostrati con messaggi chiari e pulsante «Riprova».
+- Scope OAuth richiesti: `spreadsheets` (database), `drive` (solo per salvare backup/CSV accanto al database) e `userinfo.email` (controllo account).
+
+---
+
+## 7. Sviluppo e collaudo locale
+
+```bash
+npm test                 # 76 test della logica server sul simulatore in memoria
+npm run test:ui          # prova dell'interfaccia in Chromium (mobile + desktop)  [richiede Playwright globale]
+npm run dev              # http://localhost:8787 con dati di esempio (solo simulatore)
+```
+Il simulatore (`dev/gas-sim.js`) riproduce SpreadsheetApp/LockService/Utilities ecc. **Non è Google**: vedi `TESTS.md` per cosa è stato verificato e cosa va provato dopo la pubblicazione.
+
+## 8. Limiti noti
+- Nessun funzionamento offline e nessuna notifica in background (vincoli di Apps Script, v. sezione PWA).
+- Lettura per richiesta dell'intero foglio: pensato per uso personale (migliaia di righe, non centinaia di migliaia). Le liste mostrano al massimo 600 righe (filtra per periodo).
+- L'importazione non aggiorna record esistenti (solo inserimento, per sicurezza).
+- Import/ripristino fino a 2000 righe per volta (limite di tempo di Apps Script).

@@ -1,0 +1,351 @@
+<script>
+/* =====================================================================
+   ViewsA.html — Dashboard, Attività, Timer
+   ===================================================================== */
+
+// ---------- periodi e filtri ----------
+function ymdNow() { return S.boot.today; }
+function addDaysC(s, n) { const d = new Date(s + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); }
+function rangeOf(f) {
+  const t = ymdNow();
+  switch (f.periodo) {
+    case 'oggi': return { from: t, to: t };
+    case 'settimana': { const d = new Date(t + 'T00:00:00Z'); const w = addDaysC(t, -((d.getUTCDay() + 6) % 7)); return { from: w, to: addDaysC(w, 6) }; }
+    case 'anno': return { from: t.slice(0, 4) + '-01-01', to: t.slice(0, 4) + '-12-31' };
+    case 'tutto': return { from: '', to: '' };
+    case 'custom': return { from: f.from || '', to: f.to || '' };
+    default: { const d = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7), 0)); return { from: t.slice(0, 7) + '-01', to: d.toISOString().slice(0, 10) }; }
+  }
+}
+function filterBar(f, o) {
+  o = o || {};
+  let h = '<div class="filters" data-fbar>';
+  if (o.periodo !== false) h += fSelect('periodo', 'Periodo', Object.keys(L.periodo).map((k) => [k, L.periodo[k]]), f.periodo).replace('<select', '<select data-f="periodo"');
+  if (f.periodo === 'custom') h += fInput('from', 'Dal', f.from, { type: 'date' }).replace('<input', '<input data-f="from"') + fInput('to', 'Al', f.to, { type: 'date' }).replace('<input', '<input data-f="to"');
+  if (o.cliente) h += fSelect('cliente_id', 'Cliente', optSog(f.cliente_id, 'Tutti'), f.cliente_id).replace('<select', '<select data-f="cliente_id"');
+  if (o.committente) h += fSelect('committente_id', 'Committente', optSog(f.committente_id, 'Tutti'), f.committente_id).replace('<select', '<select data-f="committente_id"');
+  if (o.servizio) h += fSelect('servizio_id', 'Servizio', optSrv(f.servizio_id, 'Tutti'), f.servizio_id).replace('<select', '<select data-f="servizio_id"');
+  if (o.opp) h += fSelect('opportunita_id', 'Opportunità', (S.boot.opportunita || []).map((x) => [x.id, x.nome]).reduce((a, x) => a.concat([x]), [['', 'Tutte']]), f.opportunita_id).replace('<select', '<select data-f="opportunita_id"');
+  (o.extra || []).forEach((x) => { h += fSelect(x.k, x.l, x.opts, f[x.k]).replace('<select', '<select data-f="' + x.k + '"'); });
+  if (o.q) h += fInput('q', 'Cerca', f.q, { ph: 'testo…' }).replace('<input', '<input data-f="q"');
+  return h + '</div>';
+}
+function bindFilters(root, f, onChange) {
+  let t;
+  root.addEventListener('change', (e) => { const k = e.target.dataset && e.target.dataset.f; if (!k || k === 'q') return; f[k] = e.target.value; onChange(k); });
+  root.addEventListener('input', (e) => { if (e.target.dataset && e.target.dataset.f === 'q') { f.q = e.target.value; clearTimeout(t); t = setTimeout(() => onChange('q'), 350); } });
+}
+function srvFilterPayload(f) { const r = rangeOf(f); return { from: r.from, to: r.to, cliente_id: f.cliente_id, committente_id: f.committente_id, servizio_id: f.servizio_id, opportunita_id: f.opportunita_id, q: f.q }; }
+
+// ---------- grafici SVG ----------
+const shortN = (n) => Math.abs(n) >= 1000 ? (n / 1000).toFixed(1).replace('.', ',').replace(',0', '') + 'k' : String(Math.round(n * 10) / 10).replace('.', ',');
+function lblOf(k, gran) {
+  if (/^\d{4}-\d{2}$/.test(k)) return MESI[+k.slice(5) - 1];
+  return gran === 'giorno' ? k.slice(8) : dShort(k);
+}
+/** Grafico a barre raggruppate. series: [{k, vals:[...]}]; names/colors per serie. */
+function barChart(series, names, o) {
+  o = o || {};
+  const W = 320, H = 150, pb = 20, pt = 14;
+  const max = Math.max(1e-9, ...series.map((s) => Math.max(...s.vals)));
+  const n = series.length || 1, gw = (W - 8) / n, nb = names.length, bw = Math.max(2, Math.min(22, (gw - 4) / nb));
+  const colors = ['var(--c1)', 'var(--c2)'];
+  let g = '';
+  series.forEach((s, i) => {
+    const x0 = 4 + i * gw + (gw - bw * nb) / 2;
+    s.vals.forEach((v, j) => {
+      const h = Math.round((v / max) * (H - pb - pt));
+      const y = H - pb - h;
+      g += '<rect x="' + (x0 + j * bw).toFixed(1) + '" y="' + y + '" width="' + (bw - 1).toFixed(1) + '" height="' + Math.max(h, v > 0 ? 1 : 0) + '" rx="2" fill="' + colors[j] + '"><title>' + esc(lblOf(s.k, o.gran) + ' · ' + names[j] + ': ' + (o.fmt ? o.fmt(v) : v)) + '</title></rect>';
+      if (n <= 8 && v > 0 && nb === 1) g += '<text x="' + (x0 + j * bw + bw / 2).toFixed(1) + '" y="' + (y - 3) + '" text-anchor="middle">' + esc(o.short ? o.short(v) : shortN(v)) + '</text>';
+    });
+    if (n <= 12 || i % Math.ceil(n / 12) === 0) g += '<text x="' + (4 + i * gw + gw / 2).toFixed(1) + '" y="' + (H - 6) + '" text-anchor="middle">' + esc(lblOf(s.k, o.gran)) + '</text>';
+  });
+  const empty = series.every((s) => s.vals.every((v) => !v));
+  return '<div class="legend">' + names.map((nm, j) => '<span><i style="background:' + colors[j] + '"></i>' + esc(nm) + '</span>').join('') + '</div>' +
+    '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(o.label || 'Grafico') + '"><line x1="4" x2="' + (W - 4) + '" y1="' + (H - pb) + '" y2="' + (H - pb) + '" stroke="var(--line)"/>' + g + '</svg>' +
+    (empty ? '<div class="muted small">Nessun dato da mostrare in questo intervallo.</div>' : '');
+}
+
+function groupTable(rows, title, o) {
+  o = o || {};
+  const r = rows.slice(0, o.limit || 8);
+  if (!r.length) return '<div class="card"><h3>' + esc(title) + '</h3><div class="muted small">Nessun dato nel periodo.</div></div>';
+  return '<div class="card"><h3>' + esc(title) + '</h3><div class="tw"><table class="t"><thead><tr><th>Nome</th><th>Ore eff.</th><th>Ore fatt.</th><th>Maturato</th><th>Documentato</th><th>Incassato</th><th>Da incassare</th><th>Spese add.</th><th>€/h eff.</th></tr></thead><tbody>' +
+    r.map((x) => '<tr><td>' + esc(x.nome) + '</td><td>' + hoursTxt(x.min_eff) + '</td><td>' + (x.min_fatt ? hoursTxt(x.min_fatt) : '—') + '</td><td>' + eur(x.compenso) + '</td><td>' + eur(x.documentato) + '</td><td>' + eur(x.incassato) + '</td><td>' + eur(x.residuo) + '</td><td>' + eur(x.spese_addebitate) + '</td><td>' + (x.tariffa_eff === null ? '—' : eur(x.tariffa_eff)) + '</td></tr>').join('') +
+    '</tbody></table></div>' + (rows.length > r.length ? '<div class="muted small">Primi ' + r.length + ' di ' + rows.length + ': vedi Report per l\'elenco completo.</div>' : '') + '</div>';
+}
+
+// ---------- elenco attività (riga) ----------
+function attItem(a) {
+  const d = a._d || {};
+  const parts = [dIt(a.data)];
+  if (a.ora_inizio) parts.push(a.ora_inizio + (a.ora_fine ? '–' + a.ora_fine : ''));
+  const dur = minTxt(a.durata_min) + (a.durata_fatt_min !== '' && a.durata_fatt_min !== a.durata_min && a.durata_fatt_min !== undefined ? ' (fatt. ' + minTxt(a.durata_fatt_min) + ')' : '');
+  const who = [a.cliente_id ? nSog(a.cliente_id) : '', a.committente_id && a.committente_uguale === 'no' ? '→ ' + nSog(a.committente_id) : ''].filter(Boolean).join(' ');
+  const srv = a.servizio_id ? S.srv[a.servizio_id] : null;
+  return '<button class="item" data-att="' + esc(a.id) + '"><div class="row between"><span class="t">' + (srv && srv.colore ? '<span class="dot" style="background:' + esc(srv.colore) + '"></span>' : '') + esc(a.descrizione || nSrv(a.servizio_id) || 'Attività') + '</span>' +
+    '<span class="mono t nowrap">' + (a.importo_compenso !== '' && a.importo_compenso !== undefined ? eur(a.importo_compenso) : '') + '</span></div>' +
+    '<div class="m">' + esc(parts.join(' · ')) + ' · ' + esc(dur) + '</div>' +
+    '<div class="m">' + esc([who, nSrv(a.servizio_id), a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : ''].filter(Boolean).join(' · ')) + '</div>' +
+    '<div class="badges">' +
+    (a.fatturabile ? '<span class="badge">' + esc(lab(L.fatt, a.fatturabile)) + '</span>' : '') +
+    (d.compenso_id ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span><span class="badge ' + (badgeCls[d.stato_incasso] || '') + '">' + esc(lab(L.incasso, d.stato_incasso)) + '</span>' : '') +
+    (a.origine && a.origine !== 'manuale' ? '<span class="badge">' + esc(a.origine) + '</span>' : '') + '</div></button>';
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-att]');
+  if (b) openAttivita(b.dataset.att);
+});
+
+// =====================================================================
+// DASHBOARD
+// =====================================================================
+S.filters.dash = { periodo: 'mese', from: '', to: '', cliente_id: '', committente_id: '', servizio_id: '' };
+VIEWS.dashboard = async function (v, p, token) {
+  const f = S.filters.dash;
+  const d = await call('dashboard', { filters: f });
+  if (stale(token)) return;
+  setTimerState(d.timer); tickChip();
+  const t = d.report.totali, hasData = t.n > 0 || t.compenso > 0 || t.spese_addebitate > 0 || t.spese_costo > 0;
+  const k = (l, val, s) => '<div class="kpi"><div class="l">' + esc(l) + '</div><div class="v">' + val + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>';
+  const accPct = (S.boot.settings || {}).accantonamento_pct || '25';
+  v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true }) +
+    (d.timer.attivo ? '<div class="notice ok row between"><span>⏱ Timer in corso: ' + esc(d.timer.attivo.nota || nSrv(d.timer.attivo.servizio_id) || nSog(d.timer.attivo.cliente_id) || 'senza cliente') + '</span><button class="btn sm" data-go="timer">Apri</button></div>' : '') +
+    (d.timer.in_attesa ? '<div class="notice warn row between"><span>Hai un timer concluso non ancora registrato.</span><button class="btn sm" data-go="timer">Registra</button></div>' : '') +
+    (!hasData ? '<div class="empty">Nessuna registrazione nel periodo selezionato.<br>Tocca <b>+</b> per aggiungere la prima attività, oppure avvia il <a href="#" data-go="timer">timer</a>.</div>' : '') +
+    '<div class="grid kpis" style="margin-top:12px">' +
+    k('Ore oggi', minTxt(d.ore.oggi)) + k('Ore questa settimana', minTxt(d.ore.settimana)) + k('Ore questo mese', minTxt(d.ore.mese)) +
+    k('Ore nel periodo', minTxt(t.min_eff), t.perc_fatturabile === null ? 'nessuna attività' : 'tempo fatturabile: ' + num1.format(t.perc_fatturabile) + '%') +
+    k('Compensi maturati', eur(t.compenso), 'lordo' + (t.compensi_previsti ? ' · previsti: ' + eur(t.compensi_previsti) : '')) +
+    k('Da fatturare / documentare', eur(t.da_documentare), 'solo prestazioni «fatturabili»') +
+    k('Fatturato / documentato', eur(t.documentato), 'documenti con stato «emesso»') +
+    k('Da incassare', eur(t.residuo), 'maturato − incassato') +
+    k('Incassato', eur(t.incassato), 'sui compensi del periodo · ricevuti nel periodo: ' + eur(t.incassi_periodo)) +
+    k('Spese addebitate', eur(t.spese_addebitate), 'riconosciute: ' + eur(t.spese_riconosciute)) +
+    k('Spese effettive inserite', eur(t.spese_costo), 'solo dove compilate') +
+    k('Accantonamento stimato ' + esc(accPct) + '%', eur(t.accantonamento), 'stima interna sul lordo, non un calcolo delle imposte') +
+    k('Tariffa oraria effettiva', t.tariffa_eff === null ? '—' : eur(t.tariffa_eff), 'maturato ÷ ore effettive') +
+    '</div>' +
+    '<div class="cols2" style="margin-top:12px"><div class="card"><h3>Ore per settimana (ultime 8)</h3>' +
+    barChart(d.serie_settimane.map((s) => ({ k: s.k, vals: [s.min_eff / 60] })), ['Ore'], { gran: 'settimana', fmt: (x) => num1.format(x) + ' h', label: 'Ore per settimana' }) + '</div>' +
+    '<div class="card"><h3>Compensi per mese (ultimi 6)</h3>' + barChart(d.serie_mesi.map((s) => ({ k: s.k, vals: [s.compenso, s.incassato] })), ['Maturato', 'Incassato'], { gran: 'mese', fmt: eur, short: shortN, label: 'Compensi per mese' }) + '</div></div>' +
+    '<div class="card"><h3>Andamento nel periodo (' + esc(d.report.gran) + ')</h3>' + barChart(d.report.serie.map((s) => ({ k: s.k, vals: [s.min_eff / 60] })), ['Ore'], { gran: d.report.gran, fmt: (x) => num1.format(x) + ' h', label: 'Ore nel periodo' }) + '</div>' +
+    groupTable(d.report.per_cliente, 'Per cliente della prestazione', { limit: 5 }) + groupTable(d.report.per_committente, 'Per committente', { limit: 5 }) + groupTable(d.report.per_servizio, 'Per servizio', { limit: 5 }) +
+    '<div class="card"><div class="row between"><h3>Attività recenti</h3><button class="btn sm" data-go="attivita">Vedi tutte</button></div>' +
+    (d.recenti.length ? d.recenti.map(attItem).join('') : '<div class="muted small">Ancora nessuna attività registrata.</div>') + '</div>' +
+    '<details class="card"><summary><b>Come leggere i totali</b></summary><p class="small"><b>Maturato</b> = compenso lordo di competenza (data di maturazione nel periodo). <b>Documentato</b> = somma dei documenti con stato «emesso» collegati a quei compensi. <b>Incassato</b> = pagamenti ricevuti su quei compensi. Sono concetti distinti: un compenso può essere maturato ma non documentato, o incassato senza documento. L\'accantonamento è una stima gestionale, non “utile netto”.</p></details>';
+  bindFilters(v, f, () => render());
+  fab('Nuova attività', () => openAttivita(null));
+};
+
+// =====================================================================
+// ATTIVITÀ
+// =====================================================================
+S.filters.att = { periodo: 'mese', from: '', to: '', cliente_id: '', committente_id: '', servizio_id: '', fatturabile: '', q: '' };
+VIEWS.attivita = async function (v, p, token) {
+  const f = S.filters.att;
+  const r = await call('list', { table: 'Attivita', filters: Object.assign(srvFilterPayload(f), { fatturabile: f.fatturabile }) });
+  if (stale(token)) return;
+  const tot = r.rows.reduce((a, x) => a + (Number(x.durata_min) || 0), 0);
+  const eurTot = r.rows.reduce((a, x) => a + (Number(x.importo_compenso) || 0), 0);
+  v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true, q: true, extra: [{ k: 'fatturabile', l: 'Fatturabile', opts: [['', 'Tutte'], ['si', 'Sì'], ['no', 'No'], ['da_verificare', 'Da verificare']] }] }) +
+    '<div class="row between" style="margin-bottom:8px"><span class="muted small">' + r.rows.length + ' attività · ' + minTxt(tot) + ' · compensi ' + eur(eurTot) + '</span></div>' +
+    (r.troncato ? '<div class="notice warn">Mostro solo le prime 600 attività: restringi il periodo.</div>' : '') +
+    (r.rows.length ? r.rows.map(attItem).join('') : '<div class="empty">Nessuna attività con questi filtri.<br>Tocca <b>+</b> per registrarne una.</div>');
+  bindFilters(v, f, () => render());
+  fab('Nuova attività', () => openAttivita(null));
+};
+
+/** Scheda attività: creazione e modifica. preset = valori iniziali (da timer, opportunità…). */
+async function openAttivita(idOrNull, preset) {
+  let rec = null, extra = null;
+  if (idOrNull) {
+    try { extra = await call('get', { table: 'Attivita', id: idOrNull }); } catch (e) { return; }
+    rec = extra.record;
+  }
+  const isNew = !rec;
+  const r = Object.assign({ data: ymdNow(), fatturabile: '', quantita: '', tariffa_snap: '' }, preset || {}, rec || {});
+  const settings = S.boot.settings || {};
+  let snap = rec && rec.modalita_prezzo_snap ? { modalita: rec.modalita_prezzo_snap, arrot: Number(rec.arrotondamento_snap) || 0 } : null;
+  let manual = !!(rec && rec.compenso_tipo === 'manuale');
+  let durTouched = !!rec || (preset && preset.durata_min !== undefined);
+  let cmTouched = !!(rec && rec.committente_id && rec.committente_id !== rec.cliente_id) || !!(preset && preset.committente_id);
+  if (!snap && r.servizio_id && S.srv[r.servizio_id]) { const s = S.srv[r.servizio_id]; snap = { modalita: s.modalita_prezzo, arrot: Number(s.arrotondamento_min) || 0 }; }
+  const d = extra ? extra._d : null;
+  const cats = setList('categorie_servizio');
+
+  const body = '<div class="form" id="attForm">' +
+    fInput('data', 'Data', r.data, { type: 'date', req: true, cls: 'half-sm' }) +
+    fInput('durata_min', 'Durata effettiva (min)', r.durata_min === undefined ? '' : r.durata_min, { type: 'number', inputmode: 'numeric', min: 0, step: 1, req: true, cls: 'half-sm', hint: 'Si compila dagli orari, oppure scrivila a mano' }) +
+    fInput('ora_inizio', 'Ora inizio', r.ora_inizio, { type: 'time', cls: 'half-sm' }) + fInput('ora_fine', 'Ora fine', r.ora_fine, { type: 'time', cls: 'half-sm' }) +
+    fSelect('cliente_id', 'Cliente (presso cui si svolge / destinatario)', optSog(r.cliente_id, 'Nessuno (attività interna)'), r.cliente_id, { cls: 'full' }) +
+    fSelect('committente_id', 'Committente (compenso / fattura)', optSog(r.committente_id, 'Uguale al cliente'), r.committente_id, { cls: 'full', hint: 'Precompilato uguale al cliente; modificabile' }) +
+    '<div class="full small muted" id="cmFlag"></div>' +
+    fSelect('servizio_id', 'Servizio', optSrv(r.servizio_id, 'Nessuno'), r.servizio_id, { cls: 'full' }) +
+    fInput('categoria', 'Categoria', r.categoria, { list: 'dlCat', cls: 'half-sm' }) + dataList('dlCat', cats) +
+    fSelect('fatturabile', 'Prestazione fatturabile / documentabile', [['', '(dal servizio)'], ['si', 'Sì'], ['no', 'No'], ['da_verificare', 'Da verificare']], r.fatturabile, { cls: 'half-sm' }) +
+    fInput('descrizione', 'Descrizione', r.descrizione, { cls: 'full' }) +
+    fSelect('opportunita_id', 'Opportunità commerciale collegata', optOpp(r.opportunita_id, 'Nessuna'), r.opportunita_id, { cls: 'full' }) +
+    '<div class="sect">Tariffa e compenso</div>' +
+    fInput('tariffa_snap', 'Tariffa applicata (€)', r.tariffa_snap, { type: 'number', min: 0, step: '0.01', cls: 'half-sm', hint: 'Copia della tariffa al momento della registrazione' }) +
+    fInput('quantita', 'Quantità (giornate/unità)', r.quantita, { type: 'number', min: 0, step: '0.5', cls: 'half-sm', ph: '1', hint: 'Per tariffe giornaliere' }) +
+    '<div class="preview" id="attPrev"></div>' +
+    fInput('importo_compenso', 'Importo compenso (€)', r.importo_compenso, { type: 'number', min: 0, step: '0.01', cls: 'full', hint: 'Calcolato dalla tariffa; scrivi un importo per sostituirlo (es. compenso concordato)' }) +
+    '<div class="full"><button type="button" class="btn sm" id="attRecalc">↺ Torna al calcolo automatico</button></div>' +
+    fArea('note', 'Note', r.note, { cls: 'full' }) +
+    '</div>' +
+    (d && d.compenso_id ? '<div class="card" style="margin-top:12px"><h3>Documento e pagamento</h3><div class="badges row"><span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span><span class="badge ' + (badgeCls[d.stato_incasso] || '') + '">' + esc(lab(L.incasso, d.stato_incasso)) + '</span></div>' +
+      '<p class="small">Compenso ' + eur(d.importo) + ' · documentato ' + eur(d.documentato) + ' · incassato ' + eur(d.incassato) + ' · residuo ' + eur(d.residuo) + (d.metodo ? ' · ultimo incasso ' + esc(d.metodo) + ' ' + dIt(d.data_incasso) : '') + '</p>' +
+      '<div class="row"><button class="btn sm" id="attGoComp">Documenti e pagamenti</button></div></div>' : '') +
+    (extra && extra.spese && extra.spese.length ? '<div class="card"><h3>Spese collegate</h3>' + extra.spese.map((s) => '<div class="small">' + dIt(s.data) + ' · ' + esc(s.descrizione) + ' · addebitato ' + eur(s.importo_addebitato) + (s.costo_effettivo !== '' ? ' · costo ' + eur(s.costo_effettivo) : '') + '</div>').join('') + '</div>' : '') +
+    (!isNew ? '<div class="row"><button class="btn sm" id="attAddSpesa">+ Aggiungi spesa/trasferta</button></div>' : '');
+
+  const m = openModal({
+    title: isNew ? 'Nuova attività' : 'Modifica attività', body, sticky: true,
+    actions: [].concat(!isNew ? [{ label: 'Elimina', cls: 'danger', onClick: async (mm) => {
+      if (!(await confirmBox('Eliminare l\'attività?', 'L\'operazione elimina questa registrazione' + (d && d.compenso_id ? ' e il compenso collegato (se senza pagamenti/documenti)' : '') + '. Non è reversibile.', 'Elimina', true))) return;
+      await call('remove', { table: 'Attivita', id: rec.id }); mm.close(); toast('Attività eliminata', 'ok'); render();
+    } }] : []).concat([{ label: 'Salva', cls: 'primary', onClick: async (mm) => {
+      const f = readForm(mm.body);
+      if (!f.data) { toast('Indica la data', 'err'); return; }
+      if (f.durata_min === '' && !(f.ora_inizio && f.ora_fine)) { toast('Indica la durata oppure gli orari', 'err'); return; }
+      const payload = Object.assign({}, f, { importo_manuale: manual, importo_compenso: manual ? f.importo_compenso : '' });
+      if (!isNew) { payload.id = rec.id; payload.aggiornato_il = rec.aggiornato_il; } else if (preset && preset.timer_id) payload.timer_id = preset.timer_id;
+      const saved = await call('save', { table: 'Attivita', record: payload });
+      mm.close(); toast('Attività salvata' + (saved.importo_compenso !== '' ? ' · compenso ' + eur(saved.importo_compenso) : ''), 'ok');
+      if (preset && preset.timer_id) { setTimerState(await api('timerGet')); tickChip(); }
+      render();
+    } }])
+  });
+
+  const root = m.body, q = (n) => $('[name="' + n + '"]', root);
+  function updateFlag() {
+    const cl = q('cliente_id').value, cm = q('committente_id').value || cl;
+    $('#cmFlag', root).textContent = cl ? 'Committente uguale al cliente della prestazione: ' + (cm === cl ? 'sì' : 'no') : '';
+  }
+  function recalc() {
+    const f = readForm(root);
+    let dur = toNumC(f.durata_min) || 0;
+    const modalita = snap ? snap.modalita : 'nessuno', step = snap ? snap.arrot : 0;
+    const dFatt = (modalita === 'oraria' || step > 0) ? roundBillable(dur, step) : '';
+    const comp = computeCompenso({ modalita, tariffa: f.tariffa_snap, durata_min: dur, durata_fatt_min: dFatt, quantita: f.quantita });
+    const imp = q('importo_compenso');
+    if (!manual) imp.value = comp === null ? '' : comp;
+    $('#attPrev', root).innerHTML = '<b>Durata effettiva:</b> ' + minTxt(dur) + (dFatt !== '' ? ' · <b>fatturabile:</b> ' + minTxt(dFatt) + (step ? ' (arrotondata a ' + step + ' min)' : '') : ' · nessun arrotondamento') +
+      '<br><b>Modalità:</b> ' + esc(lab(L.modalita, modalita)) + ' · <b>compenso ' + (manual ? 'manuale' : 'calcolato') + ':</b> ' + (imp.value === '' ? 'nessuno' : eur(imp.value)) + (manual ? '' : (comp === null ? ' (nessuna tariffa o servizio senza compenso diretto)' : ''));
+  }
+  function onServizio(init) {
+    const s = S.srv[q('servizio_id').value];
+    if (s) {
+      snap = { modalita: s.modalita_prezzo, arrot: Number(s.arrotondamento_min) || 0 };
+      if (!init) {
+        q('tariffa_snap').value = s.tariffa === '' ? '' : s.tariffa;
+        if (s.categoria) q('categoria').value = s.categoria;
+        q('fatturabile').value = s.fatturabile_default && s.fatturabile_default !== 'da_verificare' ? s.fatturabile_default : '';
+        if (s.modalita_prezzo === 'giornaliera' && !durTouched && !q('durata_min').value) q('durata_min').value = s.durata_giornata_min || '';
+        if (!q('committente_id').value && s.committente_predefinito_id && !q('cliente_id').value) q('committente_id').value = s.committente_predefinito_id;
+      }
+    } else if (!init) { snap = { modalita: 'nessuno', arrot: 0 }; q('tariffa_snap').value = ''; }
+  }
+  q('cliente_id').onchange = () => {
+    const c = S.sog[q('cliente_id').value];
+    if (!cmTouched) q('committente_id').value = c ? (c.committente_predefinito_id || c.id) : '';
+    updateFlag(); recalc();
+  };
+  q('committente_id').onchange = () => { cmTouched = true; updateFlag(); };
+  q('servizio_id').onchange = () => { onServizio(false); recalc(); };
+  const timesToDur = () => {
+    if (durTouched && q('durata_min').value !== '') { if (!q('ora_inizio').value || !q('ora_fine').value) return; }
+    const a = q('ora_inizio').value, b = q('ora_fine').value;
+    if (a && b) { let x = (+b.slice(0, 2) * 60 + +b.slice(3)) - (+a.slice(0, 2) * 60 + +a.slice(3)); if (x < 0) x += 1440; q('durata_min').value = x; durTouched = false; }
+    recalc();
+  };
+  q('ora_inizio').onchange = timesToDur; q('ora_fine').onchange = timesToDur;
+  q('durata_min').oninput = () => { durTouched = true; recalc(); };
+  q('tariffa_snap').oninput = recalc; q('quantita').oninput = recalc;
+  q('importo_compenso').oninput = () => { manual = q('importo_compenso').value !== ''; recalc(); };
+  $('#attRecalc', root).onclick = () => { manual = false; recalc(); };
+  if (!r.tariffa_snap && r.servizio_id && isNew) onServizio(false); else onServizio(true);
+  if (isNew && !q('committente_id').value && q('cliente_id').value) { const c = S.sog[q('cliente_id').value]; q('committente_id').value = c ? (c.committente_predefinito_id || c.id) : ''; }
+  updateFlag(); recalc();
+  const gc = $('#attGoComp', root); if (gc) gc.onclick = () => { m.close(); openCompenso(d.compenso_id); };
+  const as = $('#attAddSpesa', root); if (as) as.onclick = () => { m.close(); openSpesa(null, { attivita_id: rec.id, committente_id: rec.committente_id, opportunita_id: rec.opportunita_id, data: rec.data }); };
+}
+
+// =====================================================================
+// TIMER
+// =====================================================================
+S.timerUi = { tipo: 'cronometro', target: 60, cliente_id: '', servizio_id: '', opportunita_id: '', nota: '' };
+let alarmDone = false, audioCtx = null;
+function unlockAudio() { try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch (e) { /* non supportato */ } }
+function beep() {
+  try { unlockAudio(); if (!audioCtx) return; for (let i = 0; i < 3; i++) { const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.connect(g); g.connect(audioCtx.destination); o.frequency.value = 880; g.gain.value = 0.15; o.start(audioCtx.currentTime + i * 0.5); o.stop(audioCtx.currentTime + i * 0.5 + 0.25); } } catch (e) { /* ignora */ }
+  try { if (navigator.vibrate && (!navigator.userActivation || navigator.userActivation.hasBeenActive)) navigator.vibrate([300, 150, 300, 150, 300]); } catch (e) { /* ignora */ }
+  try { if (window.Notification && Notification.permission === 'granted') new Notification('Countdown terminato', { body: 'Il tempo impostato è scaduto.' }); } catch (e) { /* ignora */ }
+}
+VIEWS.timer = async function (v, p, token) {
+  const ts = await call('timerGet');
+  if (stale(token)) return;
+  setTimerState(ts); tickChip();
+  const t = ts.attivo, u = S.timerUi;
+  alarmDone = false;
+  let h = '';
+  if (ts.in_attesa) {
+    const pr = ts.in_attesa.proposta;
+    h += '<div class="notice warn"><b>Timer concluso non ancora registrato</b><br>' + esc(dIt(pr.data)) + ' · ' + esc(minTxt(pr.durata_min)) + ' · ' + esc(nSog(pr.cliente_id) || 'senza cliente') + '<div class="row" style="margin-top:8px"><button class="btn primary sm" id="tRegPending">Registra come attività</button><button class="btn danger sm" id="tDiscardPending">Scarta</button></div></div>';
+  }
+  if (t) {
+    h += '<div class="card"><div class="muted small">' + (t.tipo === 'countdown' ? 'Countdown ' + minTxt(t.durata_target_min) : 'Cronometro') + ' · ' + esc([nSog(t.cliente_id), nSrv(t.servizio_id), t.opportunita_id ? '🎯 ' + nOpp(t.opportunita_id) : '', t.nota].filter(Boolean).join(' · ') || 'senza cliente') + '</div>' +
+      '<div class="clock" id="clock">0:00</div><div class="center small muted right" id="clockSub" style="text-align:center"></div>' +
+      '<div class="row" style="justify-content:center;margin-top:12px">' + (t.stato === 'in_corso' ? '<button class="btn" id="tPause">⏸ Pausa</button>' : '<button class="btn primary" id="tResume">▶ Riprendi</button>') +
+      '<button class="btn primary" id="tStop">⏹ Stop e registra</button><button class="btn danger" id="tDiscard">Scarta</button></div></div>';
+  } else {
+    h += '<div class="card"><div class="seg" role="tablist"><button data-tt="cronometro" class="' + (u.tipo === 'cronometro' ? 'on' : '') + '">Cronometro</button><button data-tt="countdown" class="' + (u.tipo === 'countdown' ? 'on' : '') + '">Countdown</button></div>' +
+      '<div class="clock" id="clock">' + (u.tipo === 'countdown' ? clockTxt(u.target * 60000) : '0:00') + '</div><div class="form" id="tForm">' +
+      (u.tipo === 'countdown' ? fSelect('target', 'Durata', Array.from({ length: 32 }, (_, i) => [(i + 1) * 15, minTxt((i + 1) * 15)]), u.target, { cls: 'full' }) : '') +
+      fSelect('cliente_id', 'Cliente (facoltativo)', optSog(u.cliente_id, 'Nessuno'), u.cliente_id, { cls: 'full' }) +
+      fSelect('servizio_id', 'Servizio (facoltativo)', optSrv(u.servizio_id, 'Nessuno'), u.servizio_id, { cls: 'full' }) +
+      fSelect('opportunita_id', 'Opportunità (facoltativa)', optOpp(u.opportunita_id, 'Nessuna'), u.opportunita_id, { cls: 'full' }) +
+      fInput('nota', 'Nota', u.nota, { cls: 'full' }) + '</div><button class="btn primary block" id="tStart" style="margin-top:12px">▶ Avvia</button></div>';
+  }
+  h += '<div class="notice">Il tempo viene calcolato dagli istanti salvati sul database: se chiudi la pagina o il telefono va in sospensione, riaprendo l\'app il conteggio è corretto. ' +
+    '<b>Suoni e notifiche del countdown</b> funzionano solo a pagina aperta e dipendono dal dispositivo e dai permessi del browser: non sono garantiti in background.</div>';
+  v.innerHTML = h;
+  const bind = (id, fn) => { const el = $('#' + id, v); if (el) el.onclick = () => guard(el, fn); };
+  $$('[data-tt]', v).forEach((b) => { b.onclick = () => { S.timerUi.tipo = b.dataset.tt; render(); }; });
+  const form = $('#tForm', v);
+  if (form) {
+    form.addEventListener('change', () => { const f = readForm(form); Object.assign(S.timerUi, { cliente_id: f.cliente_id, servizio_id: f.servizio_id, opportunita_id: f.opportunita_id, nota: f.nota }); if (f.target) { S.timerUi.target = +f.target; $('#clock', v).textContent = clockTxt(S.timerUi.target * 60000); } });
+    form.addEventListener('input', () => { S.timerUi.nota = readForm(form).nota; });
+  }
+  bind('tStart', async () => {
+    unlockAudio();
+    if (u.tipo === 'countdown' && window.Notification && Notification.permission === 'default') { try { Notification.requestPermission(); } catch (e) { /* ignora */ } }
+    const f = readForm(form);
+    const r = await call('timerStart', { tipo: u.tipo, durata_target_min: u.target, cliente_id: f.cliente_id, servizio_id: f.servizio_id, opportunita_id: f.opportunita_id, nota: f.nota });
+    setTimerState(r); S.timerUi.nota = ''; if (r.gia_attivo) toast('C\'era già un timer attivo: l\'ho ripreso', ''); render();
+  });
+  bind('tPause', async () => { setTimerState(await call('timerPause', {})); render(); });
+  bind('tResume', async () => { unlockAudio(); setTimerState(await call('timerResume', {})); render(); });
+  bind('tStop', async () => {
+    const r = await call('timerStop', {}); setTimerState(r); tickChip();
+    openAttivita(null, Object.assign({}, r.proposta, { descrizione: r.proposta.note || '', note: '' }));
+    render();
+  });
+  bind('tDiscard', async () => { if (await confirmBox('Scartare il timer?', 'Il tempo misurato non verrà registrato.', 'Scarta', true)) { setTimerState(await call('timerDiscard', {})); render(); } });
+  bind('tRegPending', async () => { const pr = ts.in_attesa.proposta; openAttivita(null, Object.assign({}, pr, { descrizione: pr.note || '', note: '' })); });
+  bind('tDiscardPending', async () => { if (await confirmBox('Scartare il timer concluso?', 'Il tempo misurato non verrà registrato.', 'Scarta', true)) { await call('timerDiscard', { id: ts.in_attesa.timer.id }); render(); } });
+  VIEWS.__timerTick = function () {
+    const c = $('#clock'); const tt = S.timer && S.timer.attivo; if (!c || !tt) return;
+    const el = timerElapsedNow();
+    if (tt.tipo === 'countdown') {
+      const rem = tt.durata_target_min * 60000 - el;
+      c.textContent = (rem < 0 ? '+' : '') + clockTxt(Math.abs(rem)); c.classList.toggle('late', rem < 0);
+      $('#clockSub') && ($('#clockSub').textContent = rem < 0 ? 'Tempo scaduto: lavorato ' + minTxt(el / 60000) : 'Lavorato ' + minTxt(el / 60000));
+      if (rem <= 0 && !alarmDone && tt.stato === 'in_corso') { alarmDone = true; beep(); toast('⏰ Countdown terminato', 'ok'); }
+    } else { c.textContent = clockTxt(el); $('#clockSub') && ($('#clockSub').textContent = tt.stato === 'in_pausa' ? 'In pausa' : ''); }
+  };
+  VIEWS.__timerTick();
+};
+</script>

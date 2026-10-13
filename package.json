@@ -1,0 +1,11 @@
+{
+  "name": "freelance-tracker",
+  "version": "1.0.0",
+  "description": "Gestionale personale per il lavoro freelance: Google Apps Script + Google Sheets",
+  "private": true,
+  "scripts": {
+    "test": "node test/run.js",
+    "test:ui": "NODE_PATH=$(npm root -g) node dev/ui-test.js",
+    "dev": "node dev/server.js --seed"
+  }
+}

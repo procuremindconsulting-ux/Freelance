@@ -1,0 +1,153 @@
+<script>
+/* =====================================================================
+   ViewsC.html — Report, Importazione ed esportazione, Impostazioni
+   ===================================================================== */
+
+// =====================================================================
+// REPORT
+// =====================================================================
+S.filters.rep = { periodo: 'mese', from: '', to: '', cliente_id: '', committente_id: '', servizio_id: '', opportunita_id: '', categoria: '', gran: '' };
+VIEWS.report = async function (v, p, token) {
+  const f = S.filters.rep;
+  const rep = await call('report', { filters: f, gran: f.gran || undefined });
+  if (stale(token)) return;
+  const t = rep.totali;
+  const row = (l, val, note) => '<tr><td>' + esc(l) + '</td><td><b>' + val + '</b></td><td class="muted" style="white-space:normal;text-align:left">' + (note || '') + '</td></tr>';
+  const tbl = (rows, title) => groupTable(rows, title, { limit: 200 });
+  v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true, opp: true, extra: [
+    { k: 'categoria', l: 'Categoria', opts: [['', 'Tutte']].concat(setList('categorie_servizio').map((x) => [x, x])) },
+    { k: 'gran', l: 'Dettaglio grafico', opts: [['', 'Automatico'], ['giorno', 'Giorno'], ['settimana', 'Settimana'], ['mese', 'Mese']] }] }) +
+    '<div class="card"><h3>Totali del periodo</h3><div class="tw"><table class="t"><tbody>' +
+    row('Ore effettive', minTxt(t.min_eff), t.n + ' attività') + row('Ore fatturabili arrotondate', t.min_fatt ? minTxt(t.min_fatt) : '—', 'solo dove è applicato un arrotondamento') +
+    row('Tempo fatturabile / totale', t.perc_fatturabile === null ? '—' : num1.format(t.perc_fatturabile) + '%', 'attività contrassegnate «fatturabile»') +
+    row('Compensi maturati (lordo)', eur(t.compenso), 'esclusi i compensi «previsti»: ' + eur(t.compensi_previsti)) +
+    row('Documentato / fatturato', eur(t.documentato), 'documenti «emessi» sui compensi del periodo') + row('Ancora da documentare', eur(t.da_documentare), 'compensi fatturabili non ancora coperti da documenti') +
+    row('Incassato', eur(t.incassato), 'pagamenti sui compensi del periodo · ricevuti nel periodo: ' + eur(t.incassi_periodo)) + row('Da incassare', eur(t.residuo), 'maturato − incassato') +
+    row('Accantonamento gestionale stimato', eur(t.accantonamento), 'percentuale sul lordo: stima interna, non il calcolo ufficiale delle imposte') +
+    row('Ritenuta d\'acconto stimata', eur(t.ritenuta_stimata), 'solo sui compensi dove l\'hai attivata') +
+    row('Spese: costo effettivo inserito', eur(t.spese_costo), 'solo dove compilato') + row('Spese: addebitate / riconosciute', eur(t.spese_addebitate) + ' / ' + eur(t.spese_riconosciute), 'ogni spesa è contata una sola volta') +
+    row('Trasferte', t.trasferte.n + ' · addebitate ' + eur(t.trasferte.addebitato), 'costo effettivo ' + eur(t.trasferte.costo) + ' · riconosciuto ' + eur(t.trasferte.riconosciuto)) +
+    row('Tariffa oraria effettiva', t.tariffa_eff === null ? '—' : eur(t.tariffa_eff), 'compensi maturati ÷ ore effettive') +
+    '</tbody></table></div></div>' +
+    '<div class="card"><h3>Ore e compensi (' + esc(rep.gran) + ')</h3>' + barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.min_eff / 60] })), ['Ore effettive'], { gran: rep.gran, fmt: (x) => num1.format(x) + ' h', label: 'Ore' }) +
+    '<div style="height:10px"></div>' + barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.compenso, s.incassato] })), ['Maturato', 'Incassato'], { gran: rep.gran, fmt: eur, short: shortN, label: 'Compensi' }) + '</div>' +
+    tbl(rep.per_cliente, 'Per cliente della prestazione') + tbl(rep.per_committente, 'Per committente') + tbl(rep.per_servizio, 'Per servizio') + tbl(rep.per_opportunita, 'Per opportunità commerciale') +
+    '<details class="card" open><summary><b>Definizioni</b></summary><div class="small"><p><b>Maturato</b>: compensi lordi con stato «maturato» e data di maturazione nel periodo. <b>Documentato</b>: documenti «emessi» collegati a quei compensi (non è l\'incassato). <b>Incassato</b>: pagamenti collegati a quei compensi, anche parziali e multipli. <b>Da incassare</b>: maturato − incassato.</p>' +
+    '<p><b>Nessun doppio conteggio</b>: un compenso è una riga sola anche con più pagamenti/documenti; una spesa è una riga sola anche se collegata ad attività e opportunità.</p>' +
+    '<p>L\'accantonamento e la ritenuta sono stime gestionali impostabili: non sono “utile netto” né un calcolo fiscale ufficiale. Verifica sempre con il tuo commercialista.</p></div></details>';
+  bindFilters(v, f, () => render());
+};
+
+// =====================================================================
+// IMPORTAZIONE ED ESPORTAZIONE
+// =====================================================================
+S.imp = { table: 'Soggetti', specs: null, preview: null, csv: '', filename: '', json: null };
+VIEWS.import = async function (v, p, token) {
+  const [specs, log] = await Promise.all([S.imp.specs ? Promise.resolve(S.imp.specs) : call('importSpecs'), call('list', { table: 'ImportLog', filters: {} })]);
+  if (stale(token)) return;
+  S.imp.specs = specs;
+  const spec = specs.find((x) => x.table === S.imp.table);
+  const tabs = ['Soggetti', 'Servizi', 'Attivita', 'Compensi', 'Documenti', 'Pagamenti', 'Spese', 'Opportunita'];
+  v.innerHTML =
+    '<div class="card"><h2>1 · Database</h2><p class="small">Il database è il Google Sheet <b>' + esc((S.boot.ss_url || '').replace(/^.*\/d\//, '').slice(0, 10)) + '…</b> nel tuo Drive. Questo comando crea i fogli e le colonne mancanti e inserisce solo le impostazioni assenti: <b>non cancella né duplica nulla</b>, puoi lanciarlo quando vuoi.</p>' +
+    '<div class="row"><button class="btn primary" id="iSetup">Inizializza / verifica database</button>' + (S.boot.ss_url ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.boot.ss_url) + '">Apri il foglio</a>' : '') + '</div><div id="iSetupOut" style="margin-top:10px"></div></div>' +
+
+    '<div class="card"><h2>2 · Importa da CSV</h2><p class="small">Scegli la tabella, scarica il template, compilalo (da Excel/Fogli, salva come CSV) e caricalo. Vedrai un\'anteprima e dovrai confermare: l\'importazione <b>aggiunge solo nuovi record</b>; i duplicati vengono segnalati e saltati, i record esistenti non vengono mai modificati.</p>' +
+    '<div class="form">' + fSelect('imp_table', 'Tabella', [['Soggetti', 'Soggetti / clienti'], ['Servizi', 'Servizi e tariffe'], ['Attivita', 'Attività'], ['Pagamenti', 'Pagamenti'], ['Spese', 'Spese e trasferte']], S.imp.table, { cls: 'full' }) + '</div>' +
+    '<div class="row" style="margin:10px 0"><button class="btn sm" id="iTplEmpty">⬇ Template vuoto</button><button class="btn sm" id="iTplEx">⬇ Template con riga di esempio</button></div>' +
+    '<details><summary><b>Colonne di «' + esc(spec.label) + '»</b></summary><div class="tw"><table class="t"><thead><tr><th>Colonna</th><th>Obbl.</th><th style="text-align:left">Descrizione</th><th style="text-align:left">Esempio</th></tr></thead><tbody>' +
+    spec.cols.map((c) => '<tr><td><code>' + esc(c.n) + '</code></td><td>' + (c.req ? 'sì' : '') + '</td><td style="white-space:normal;text-align:left">' + esc(c.d) + '</td><td style="text-align:left">' + esc(c.ex) + '</td></tr>').join('') + '</tbody></table></div><p class="small muted">Duplicati riconosciuti tramite: ' + esc(spec.dedup) + '. Date: gg/mm/aaaa o aaaa-mm-gg. Numeri: 12,5 oppure 12.5 (senza separatore delle migliaia). Il separatore di colonna può essere ; , o tabulazione.</p></details>' +
+    '<label class="fld" style="margin-top:12px"><span>File CSV</span><input type="file" id="iFile" accept=".csv,.txt,text/csv"></label><div id="iPrev"></div></div>' +
+
+    '<div class="card"><h2>3 · Esporta CSV</h2><p class="small">Un file per ogni registro, con tutte le colonne e gli ID: si può reimportare senza creare duplicati.</p><div class="row">' +
+    tabs.concat(['Timer']).map((t) => '<button class="btn sm" data-exp="' + t + '">⬇ ' + esc(t) + '</button>').join('') + '</div><div class="form" style="margin-top:10px">' + fCheck('expDrive', 'Salva su Drive (nella cartella del database) invece di scaricare', false, { cls: 'full' }) + '</div></div>' +
+
+    '<div class="card"><h2>4 · Backup completo (JSON)</h2><p class="small">Contiene tutte le tabelle e la versione dello schema. Conserva i backup in una cartella Drive (consigliato: «Salva su Drive» li mette accanto al database). Il ripristino <b>aggiunge solo i record mancanti</b> dopo aver validato schema e riferimenti; se c\'è un errore non scrive nulla.</p>' +
+    '<div class="row"><button class="btn primary" id="bkDown">⬇ Scarica backup</button><button class="btn" id="bkDrive">Salva su Drive</button></div><div id="bkOut" style="margin-top:10px"></div>' +
+    '<label class="fld" style="margin-top:12px"><span>Ripristina da backup JSON</span><input type="file" id="bkFile" accept=".json,application/json"></label><div id="bkPrev"></div></div>' +
+
+    '<div class="card"><h2>Registro importazioni</h2>' + (log.rows.length ? '<div class="tw"><table class="t"><thead><tr><th>Data</th><th>Tabella</th><th>File</th><th>Righe</th><th>Inserite</th><th>Duplicate</th><th>Errori</th><th>Esito</th></tr></thead><tbody>' + log.rows.map((x) => '<tr><td>' + esc(String(x.data_ora).slice(0, 16).replace('T', ' ')) + '</td><td>' + esc(x.tabella) + '</td><td>' + esc(x.file) + '</td><td>' + x.righe + '</td><td>' + x.inserite + '</td><td>' + x.duplicate + '</td><td>' + x.errori + '</td><td>' + esc(x.esito) + '</td></tr>').join('') + '</tbody></table></div>' : '<div class="muted small">Nessuna importazione eseguita.</div>') + '</div>';
+
+  const out = $('#iSetupOut', v);
+  $('#iSetup', v).onclick = (e) => guard(e.currentTarget, async () => {
+    const r = await call('setup');
+    out.innerHTML = '<div class="notice ' + (r.ok ? 'ok' : 'bad') + '">' + esc(r.messaggio) + '</div><div class="log">' + r.log.map((x) => '<div>• ' + esc(x) + '</div>').join('') + '</div>';
+    await refreshRefs();
+  });
+  $('[name="imp_table"]', v).onchange = (e) => { S.imp.table = e.target.value; S.imp.preview = null; render(); };
+  const tpl = (ex) => async (e) => guard(e.currentTarget, async () => { const r = await call('importTemplate', { table: S.imp.table, esempio: ex }); downloadText(r.filename, r.csv, 'text/csv'); toast('Template scaricato: ' + r.filename, 'ok'); });
+  $('#iTplEmpty', v).onclick = tpl(false); $('#iTplEx', v).onclick = tpl(true);
+  $('#iFile', v).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      S.imp.csv = await readFileText(file); S.imp.filename = file.name;
+      S.imp.preview = await call('importPreview', { table: S.imp.table, csv: S.imp.csv, filename: file.name });
+      renderImpPreview($('#iPrev', v));
+    } catch (err) { $('#iPrev', v).innerHTML = '<div class="notice bad">' + esc(err.message) + '</div>'; }
+  };
+  $$('[data-exp]', v).forEach((b) => { b.onclick = () => guard(b, async () => {
+    if ($('[name="expDrive"]', v).checked) { const r = await call('exportCsvDrive', { table: b.dataset.exp }); toast(r.righe + ' righe salvate su Drive: ' + r.filename, 'ok'); return; }
+    const r = await call('exportCsv', { table: b.dataset.exp }); downloadText(r.filename, r.csv, 'text/csv'); toast(r.righe + ' righe esportate in ' + r.filename, 'ok');
+  }); });
+  $('#bkDown', v).onclick = (e) => guard(e.currentTarget, async () => { const r = await call('exportJson'); downloadText(r.filename, r.text, 'application/json'); $('#bkOut', v).innerHTML = '<div class="notice ok">Backup creato: ' + esc(r.filename) + ' (' + Object.keys(r.conteggi).map((k) => k + ' ' + r.conteggi[k]).join(', ') + '). Se il download non parte, usa «Salva su Drive».</div>'; });
+  $('#bkDrive', v).onclick = (e) => guard(e.currentTarget, async () => { const r = await call('backupToDrive'); $('#bkOut', v).innerHTML = '<div class="notice ok">Salvato nella cartella «' + esc(r.cartella) + '»: <a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.filename) + '</a></div>'; });
+  $('#bkFile', v).onchange = async (e) => {
+    const file = e.target.files[0]; if (!file) return;
+    try {
+      S.imp.json = await readFileText(file); S.imp.jsonName = file.name;
+      const pv = await call('jsonPreview', { text: S.imp.json, filename: file.name });
+      const tabsN = Object.keys(pv.nuovi);
+      $('#bkPrev', v).innerHTML = '<div class="notice ' + (pv.n_errori ? 'bad' : 'info') + '">Backup del ' + esc(String(pv.esportato_il).slice(0, 16).replace('T', ' ')) + ' · schema ' + esc(pv.schema_version) + '</div><div class="tw"><table class="t"><thead><tr><th>Tabella</th><th>Nuovi</th><th>Già presenti</th></tr></thead><tbody>' + tabsN.map((k) => '<tr><td>' + esc(k) + '</td><td>' + pv.nuovi[k] + '</td><td>' + pv.duplicati[k] + '</td></tr>').join('') + '</tbody></table></div>' +
+        (pv.n_errori ? '<div class="log">' + pv.errori.map((x) => '<div>• ' + esc(x) + '</div>').join('') + (pv.n_errori > pv.errori.length ? '<div>… e altri ' + (pv.n_errori - pv.errori.length) + '</div>' : '') + '</div><div class="notice bad">Ripristino bloccato: correggi il backup. Non verrà scritto nulla.</div>' :
+        '<div class="row" style="margin-top:10px"><button class="btn primary" id="bkGo">Conferma ripristino</button><button class="btn" id="bkNo">Annulla</button></div>');
+      const go2 = $('#bkGo', v); if (go2) go2.onclick = () => guard(go2, async () => { const r = await call('jsonCommit', { text: S.imp.json, filename: S.imp.jsonName }); $('#bkPrev', v).innerHTML = '<div class="notice ' + (r.esito === 'completata' ? 'ok' : 'bad') + '">' + esc(r.messaggio) + '</div>'; await refreshRefs(); });
+      const no = $('#bkNo', v); if (no) no.onclick = () => { $('#bkPrev', v).innerHTML = ''; $('#bkFile', v).value = ''; };
+    } catch (err) { $('#bkPrev', v).innerHTML = '<div class="notice bad">' + esc(err.message) + '</div>'; }
+  };
+};
+function renderImpPreview(box) {
+  const pv = S.imp.preview, c = pv.conteggi;
+  box.innerHTML = '<div class="notice info"><b>Anteprima</b> · ' + esc(pv.filename) + '<br>' + esc(pv.modalita) + '</div>' +
+    '<div class="row"><span class="badge ok">Nuove: ' + c.nuove + '</span><span class="badge warn">Duplicate (saltate): ' + c.duplicate + '</span><span class="badge ' + (c.errori ? 'bad' : '') + '">Errori: ' + c.errori + '</span><span class="badge">Righe: ' + c.righe + '</span></div>' +
+    '<p class="small">Colonne riconosciute: ' + (pv.intestazioni.riconosciute.map((x) => '<code>' + esc(x) + '</code>').join(' ') || '—') + (pv.intestazioni.ignorate.length ? '<br>Ignorate (non previste): ' + pv.intestazioni.ignorate.map((x) => '<code>' + esc(x) + '</code>').join(' ') : '') + '</p>' +
+    '<div class="tw"><table class="t"><thead><tr>' + pv.anteprima.headers.map((h) => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' + pv.anteprima.rows.map((r) => '<tr>' + pv.anteprima.headers.map((_, i) => '<td>' + esc(r[i]) + '</td>').join('') + '</tr>').join('') + '</tbody></table></div>' +
+    (pv.righe.filter((r) => r.stato !== 'nuova').length ? '<div class="log" style="margin-top:10px">' + pv.righe.filter((r) => r.stato !== 'nuova').map((r) => '<div>' + (r.stato === 'errore' ? '❌' : '↺') + ' riga dati ' + r.riga + (r.sintesi ? ' (' + esc(r.sintesi) + ')' : '') + ': ' + esc(r.messaggio) + '</div>').join('') + '</div>' : '') +
+    '<div class="form" style="margin-top:10px">' + fCheck('strict', 'Importa solo se non ci sono errori', false, { cls: 'full' }) + '</div>' +
+    '<div class="row" style="margin-top:10px"><button class="btn primary" id="iGo" ' + (c.nuove ? '' : 'disabled') + '>Conferma: inserisci ' + c.nuove + ' nuove righe</button><button class="btn" id="iNo">Annulla</button></div><div id="iRes"></div>';
+  $('#iNo', box).onclick = () => { S.imp.preview = null; box.innerHTML = ''; const fi = $('#iFile'); if (fi) fi.value = ''; };
+  $('#iGo', box).onclick = (e) => guard(e.currentTarget, async () => {
+    const r = await call('importCommit', { table: S.imp.table, csv: S.imp.csv, filename: S.imp.filename, strict: readForm(box).strict === 'si' });
+    $('#iRes', box).innerHTML = '<div class="notice ' + (r.esito === 'completata' ? 'ok' : 'warn') + '" style="margin-top:10px">' + esc(r.messaggio || r.esito) + '</div>';
+    $('#iGo', box).disabled = true; await refreshRefs(); toast(r.messaggio || 'Fatto', r.esito === 'completata' ? 'ok' : '');
+  });
+}
+
+// =====================================================================
+// IMPOSTAZIONI
+// =====================================================================
+VIEWS.impostazioni = async function (v) {
+  const s = S.boot.settings || {};
+  let theme = 'auto'; try { theme = localStorage.getItem('ft-theme') || 'auto'; } catch (e) { /* storage non disponibile */ }
+  v.innerHTML = '<div class="card"><h2>Parametri</h2><div class="form" id="setForm">' +
+    fInput('accantonamento_pct', 'Accantonamento prudenziale gestionale (%)', s.accantonamento_pct, { type: 'number', min: 0, max: 100, step: '0.5', hint: 'Stima interna applicata al lordo. Non è un calcolo ufficiale delle imposte.' }) +
+    fInput('ritenuta_pct', 'Ritenuta d\'acconto predefinita (%)', s.ritenuta_pct, { type: 'number', min: 0, max: 100, step: '0.5', hint: 'Valore iniziale: si applica solo dove la attivi per servizio o compenso.' }) +
+    fInput('arrotondamento_default_min', 'Arrotondamento predefinito nuovi servizi a ore (min)', s.arrotondamento_default_min, { type: 'number', min: 0, step: 1, hint: '15 = per eccesso al quarto d\'ora; 0 = nessuno' }) +
+    fInput('durata_giornata_default_min', 'Durata giornata predefinita (min)', s.durata_giornata_default_min, { type: 'number', min: 1, step: 1 }) +
+    fArea('metodi_pagamento', 'Metodi di pagamento (separati da virgola)', s.metodi_pagamento, { cls: 'full', rows: 2 }) +
+    fArea('categorie_servizio', 'Categorie di servizio', s.categorie_servizio, { cls: 'full', rows: 3 }) +
+    fArea('categorie_spesa', 'Categorie di spesa', s.categorie_spesa, { cls: 'full', rows: 2 }) +
+    fArea('stati_documento', 'Stati del documento', s.stati_documento, { cls: 'full', rows: 2 }) +
+    fArea('trattamenti_fiscali', 'Trattamenti fiscali suggeriti (facoltativo)', s.trattamenti_fiscali, { cls: 'full', rows: 2 }) +
+    '</div><div class="row" style="margin-top:12px"><button class="btn primary" id="setSave">Salva impostazioni</button></div></div>' +
+    '<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>' +
+    '<div class="card"><h2>Informazioni</h2><p class="small">Account: <b>' + esc(S.boot.email || 'n.d.') + '</b><br>Fuso orario: Europe/Rome · Valuta: euro<br>Versione schema dati: ' + esc(s.schema_version) + '<br>' + (S.boot.ss_url ? '<a href="' + esc(S.boot.ss_url) + '" target="_blank" rel="noopener">Apri il Google Sheet database</a>' : '') + '</p>' +
+    '<p class="small muted">Freelance Tracker è un gestionale personale: non sostituisce la contabilità ufficiale né il commercialista. Le impostazioni fiscali sono tue scelte configurabili e non vengono mai dedotte automaticamente.</p></div>';
+  $('#setSave', v).onclick = (e) => guard(e.currentTarget, async () => {
+    const vals = readForm($('#setForm', v));
+    const st = await call('saveSettings', { values: vals });
+    S.boot.settings = st; toast('Impostazioni salvate', 'ok');
+  });
+  $('[name="theme"]', v).onchange = (e) => { applyTheme(e.target.value); try { localStorage.setItem('ft-theme', e.target.value); } catch (err) { /* ignora */ } };
+};
+function applyTheme(t) { const r = document.documentElement; if (t === 'light' || t === 'dark') r.setAttribute('data-theme', t); else r.removeAttribute('data-theme'); }
+</script>

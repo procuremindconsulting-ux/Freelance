@@ -1,0 +1,40 @@
+<script>
+/* Boot.html — avvio: tema, bootstrap dal server, schermata di inizializzazione se serve */
+(function () {
+  try { applyTheme(localStorage.getItem('ft-theme') || 'auto'); } catch (e) { /* storage non disponibile */ }
+  const view = document.getElementById('view');
+
+  function showError(msg) {
+    view.innerHTML = '<div class="notice bad">' + esc(msg) + '</div><button class="btn primary" id="retry">Riprova</button>';
+    document.getElementById('retry').onclick = start;
+  }
+  function showSetup(b) {
+    $('#nav').innerHTML = ''; $('#title').textContent = 'Configurazione iniziale';
+    view.innerHTML = '<div class="card"><h2>Prepariamo il database</h2><p>Il database Google Sheet non è ancora pronto o manca qualche foglio/colonna.</p>' +
+      '<ul class="small">' + (b.problems || []).slice(0, 8).map((x) => '<li>' + esc(x) + '</li>').join('') + '</ul>' +
+      '<p class="small muted">L\'inizializzazione crea solo ciò che manca (fogli, intestazioni, impostazioni predefinite). Non cancella né duplica dati.</p>' +
+      '<button class="btn primary block" id="doSetup">Inizializza database</button><div id="setupOut" style="margin-top:12px"></div></div>';
+    document.getElementById('doSetup').onclick = (e) => guard(e.currentTarget, async () => {
+      const r = await call('setup');
+      document.getElementById('setupOut').innerHTML = '<div class="notice ' + (r.ok ? 'ok' : 'bad') + '">' + esc(r.messaggio) + '</div><div class="log">' + r.log.map((x) => '<div>• ' + esc(x) + '</div>').join('') + '</div>' +
+        (r.ok ? '<p><a href="' + esc(r.url) + '" target="_blank" rel="noopener">Apri il foglio database</a></p><button class="btn primary block" id="goOn">Continua</button>' : '');
+      const g = document.getElementById('goOn'); if (g) g.onclick = start;
+    });
+  }
+  async function start() {
+    view.innerHTML = '<div class="splash"><div class="spinner"></div>Caricamento…</div>';
+    try {
+      busy(true);
+      const b = await api('bootstrap');
+      S.boot = b;
+      if (!b.initialized) { showSetup(b); return; }
+      setRefs(b); setTimerState(b.timer); tickChip();
+      const h = (location.hash || '').replace('#', '');
+      S.view = VIEWS[h] ? h : 'dashboard';
+      render();
+    } catch (e) { showError(e.message); }
+    finally { busy(false); }
+  }
+  start();
+})();
+</script>

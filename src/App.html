@@ -1,0 +1,300 @@
+<script>
+'use strict';
+/* =====================================================================
+   App.html — nucleo del client: utilità, chiamate al server, router, modali, form
+   ===================================================================== */
+
+// <shared:calc>
+// Copia delle regole di Core.gs usata solo per l'ANTEPRIMA nel modulo. Il server ricalcola sempre.
+function toNumC(v) {
+  if (v === null || v === undefined || v === '') return null;
+  if (typeof v === 'number') return isFinite(v) ? v : null;
+  var s = String(v).trim().replace(/[\s€]/g, '');
+  if (!s || !/^[+-]?[\d.,]+$/.test(s)) return null;
+  var lc = s.lastIndexOf(','), ld = s.lastIndexOf('.');
+  if (lc > -1 && ld > -1) { s = lc > ld ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, ''); }
+  else if (lc > -1) { s = (s.match(/,/g) || []).length > 1 ? s.replace(/,/g, '') : s.replace(',', '.'); }
+  else if (ld > -1 && (s.match(/\./g) || []).length > 1) { s = s.replace(/\./g, ''); }
+  var n = Number(s);
+  return isFinite(n) ? n : null;
+}
+function roundBillable(min, step) {
+  min = Number(min) || 0; step = Number(step) || 0;
+  if (min <= 0) return 0;
+  if (step <= 0) return min;
+  return Math.ceil(min / step) * step;
+}
+function computeCompenso(p) {
+  var t = toNumC(p.tariffa);
+  if (t === null || p.modalita === 'nessuno' || !p.modalita) return null;
+  var r2 = function (n) { return Math.round((n + Number.EPSILON) * 100) / 100; };
+  if (p.modalita === 'oraria') {
+    var m = (p.durata_fatt_min === '' || p.durata_fatt_min === null || p.durata_fatt_min === undefined) ? (toNumC(p.durata_min) || 0) : (toNumC(p.durata_fatt_min) || 0);
+    return r2(t * m / 60);
+  }
+  if (p.modalita === 'giornaliera') { var q = toNumC(p.quantita); return r2(t * (q === null ? 1 : q)); }
+  if (p.modalita === 'fisso') return r2(t);
+  return null;
+}
+// </shared:calc>
+
+const $ = (s, el) => (el || document).querySelector(s);
+const $$ = (s, el) => Array.from((el || document).querySelectorAll(s));
+const esc = (s) => String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const S = { boot: null, view: 'dashboard', sog: {}, srv: {}, opp: {}, busy: 0, filters: {}, timer: null, timerRecv: 0 };
+
+// ---------- formattazione (it-IT, euro) ----------
+const fmtEur = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' });
+const eur = (n) => (n === null || n === undefined || n === '' || isNaN(Number(n))) ? '—' : fmtEur.format(Number(n));
+const num1 = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
+const minTxt = (m) => { m = Math.round(Number(m) || 0); const h = Math.floor(m / 60), r = m % 60; return h ? (r ? h + ' h ' + r + ' min' : h + ' h') : r + ' min'; };
+const hoursTxt = (m) => num1.format((Number(m) || 0) / 60) + ' h';
+const dIt = (d) => { if (!d) return ''; const p = String(d).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; };
+const dShort = (d) => { if (!d) return ''; const p = String(d).split('-'); return p.length === 3 ? p[2] + '/' + p[1] : d; };
+const MESI = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+const L = {
+  modalita: { oraria: 'Oraria', giornaliera: 'Giornaliera', fisso: 'Importo fisso', nessuno: 'Senza compenso diretto' },
+  fatt: { si: 'Fatturabile', no: 'Non fatturabile', da_verificare: 'Da verificare' },
+  incasso: { da_incassare: 'Da incassare', parziale: 'Incasso parziale', incassato: 'Incassato' },
+  doc: { da_verificare: 'Documento da verificare', da_emettere: 'Documento da emettere', emesso: 'Documento emesso', non_dovuto: 'Documento non dovuto', altro: 'Documento: altro' },
+  oppStato: { aperta: 'Aperta', vinta: 'Vinta', persa: 'Persa', sospesa: 'Sospesa' },
+  riconosc: { non_addebitata: 'Non addebitata', da_richiedere: 'Da richiedere', richiesta: 'Richiesta', riconosciuta: 'Riconosciuta', parziale: 'Parziale', non_riconosciuta: 'Non riconosciuta' },
+  periodo: { oggi: 'Oggi', settimana: 'Questa settimana', mese: 'Questo mese', anno: 'Quest\'anno', tutto: 'Tutto', custom: 'Intervallo…' }
+};
+const lab = (map, k) => map[k] || (k ? String(k).replace(/_/g, ' ') : '');
+const badgeCls = { incassato: 'ok', parziale: 'info', da_incassare: 'warn', emesso: 'ok', da_emettere: 'warn', da_verificare: 'warn', non_dovuto: '', altro: '', vinta: 'ok', persa: 'bad', aperta: 'info', sospesa: '' };
+
+// ---------- chiamate al server ----------
+function api(method, payload) {
+  return new Promise((resolve, reject) => {
+    if (!window.google || !google.script || !google.script.run) { reject(new Error('Connessione al server non disponibile')); return; }
+    google.script.run
+      .withSuccessHandler((s) => {
+        let r; try { r = JSON.parse(s); } catch (e) { reject(new Error('Risposta non valida dal server')); return; }
+        if (r.ok) resolve(r.data); else { const err = new Error(r.error.message); err.code = r.error.code; reject(err); }
+      })
+      .withFailureHandler((e) => reject(new Error((e && e.message) || 'Errore di rete: controlla la connessione e riprova')))
+      .api(method, JSON.parse(JSON.stringify(payload || {})));
+  });
+}
+function busy(on) {
+  S.busy += on ? 1 : -1; if (S.busy < 0) S.busy = 0;
+  $('#progress').classList.toggle('on', S.busy > 0);
+}
+async function call(method, payload, o) {
+  o = o || {};
+  busy(true);
+  try { return await api(method, payload); }
+  catch (e) { if (!o.silent) toast(e.message, 'err'); throw e; }
+  finally { busy(false); }
+}
+/** Esegue fn disabilitando il pulsante (evita doppi invii). */
+async function guard(btn, fn) {
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
+  try { return await fn(); } catch (e) { return undefined; } finally { if (btn) btn.disabled = false; }
+}
+
+// ---------- notifiche e modali ----------
+let toastTimer;
+function toast(msg, kind) {
+  const r = $('#toastRoot');
+  r.innerHTML = '<div class="toast ' + (kind || '') + '" role="status">' + esc(msg) + '</div>';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { r.innerHTML = ''; }, kind === 'err' ? 7000 : 3000);
+}
+const modalStack = [];
+function openModal(o) {
+  const ov = document.createElement('div');
+  ov.className = 'overlay';
+  ov.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="' + esc(o.title) + '"><header><h2>' + esc(o.title) + '</h2>' +
+    '<button class="btn sm" data-x aria-label="Chiudi">✕</button></header><div class="body">' + (o.body || '') + '</div>' +
+    '<footer>' + (o.actions || []).map((a, i) => '<button class="btn ' + (a.cls || '') + '" data-a="' + i + '">' + esc(a.label) + '</button>').join('') + '</footer></div>';
+  $('#modalRoot').appendChild(ov);
+  const m = { el: ov, body: $('.body', ov), close() { ov.remove(); const i = modalStack.indexOf(m); if (i >= 0) modalStack.splice(i, 1); if (o.onClose) o.onClose(); } };
+  modalStack.push(m);
+  $('[data-x]', ov).onclick = () => m.close();
+  ov.addEventListener('mousedown', (e) => { if (e.target === ov && !o.sticky) m.close(); });
+  $$('footer [data-a]', ov).forEach((b) => { b.onclick = () => { const a = o.actions[+b.dataset.a]; if (a.onClick) guard(b, () => a.onClick(m, b)); }; });
+  if (!(o.actions || []).length) $('footer', ov).remove();
+  if (o.onMount) o.onMount(m);
+  return m;
+}
+function confirmBox(title, text, okLabel, danger) {
+  return new Promise((res) => {
+    let done = false;
+    const m = openModal({
+      title, body: '<p>' + esc(text).replace(/\n/g, '<br>') + '</p>', sticky: true,
+      actions: [{ label: 'Annulla', onClick: (mm) => { done = true; mm.close(); res(false); } }, { label: okLabel || 'Conferma', cls: danger ? 'danger' : 'primary', onClick: (mm) => { done = true; mm.close(); res(true); } }],
+      onClose: () => { if (!done) res(false); }
+    });
+  });
+}
+
+// ---------- campi di form ----------
+const attr = (o) => Object.keys(o || {}).filter((k) => o[k] !== undefined && o[k] !== false && o[k] !== null).map((k) => o[k] === true ? k : k + '="' + esc(o[k]) + '"').join(' ');
+function fInput(name, label, val, o) {
+  o = o || {};
+  const t = o.type || 'text';
+  return '<label class="fld ' + (o.cls || '') + '"><span>' + esc(label) + (o.req ? ' *' : '') + '</span><input ' + attr({ name, type: t, value: val === undefined || val === null ? '' : val, inputmode: o.inputmode || (t === 'number' ? 'decimal' : undefined), step: o.step, min: o.min, max: o.max, placeholder: o.ph, list: o.list, required: o.req, autocomplete: 'off', readonly: o.ro }) + '>' +
+    (o.hint ? '<span class="hint">' + esc(o.hint) + '</span>' : '') + '</label>';
+}
+function fSelect(name, label, options, val, o) {
+  o = o || {};
+  return '<label class="fld ' + (o.cls || '') + '"><span>' + esc(label) + (o.req ? ' *' : '') + '</span><select ' + attr({ name, required: o.req }) + '>' +
+    options.map((x) => { const v = Array.isArray(x) ? x[0] : x, l = Array.isArray(x) ? x[1] : x; return '<option value="' + esc(v) + '"' + (String(v) === String(val === undefined || val === null ? '' : val) ? ' selected' : '') + '>' + esc(l) + '</option>'; }).join('') +
+    '</select>' + (o.hint ? '<span class="hint">' + esc(o.hint) + '</span>' : '') + '</label>';
+}
+function fArea(name, label, val, o) {
+  o = o || {};
+  return '<label class="fld ' + (o.cls || '') + '"><span>' + esc(label) + '</span><textarea ' + attr({ name, rows: o.rows || 3 }) + '>' + esc(val || '') + '</textarea></label>';
+}
+function fCheck(name, label, checked, o) {
+  return '<label class="fld check ' + ((o && o.cls) || '') + '"><input type="checkbox" name="' + esc(name) + '"' + (checked ? ' checked' : '') + '><span>' + esc(label) + '</span></label>';
+}
+function dataList(id, arr) { return '<datalist id="' + esc(id) + '">' + (arr || []).map((x) => '<option value="' + esc(x) + '">').join('') + '</datalist>'; }
+function readForm(root) {
+  const out = {};
+  $$('[name]', root).forEach((el) => {
+    if (el.type === 'checkbox') out[el.name] = el.checked ? 'si' : 'no';
+    else out[el.name] = el.value;
+  });
+  return out;
+}
+
+// ---------- anagrafiche in memoria (riferimenti) ----------
+function setRefs(b) {
+  S.boot = Object.assign(S.boot || {}, b);
+  S.sog = {}; S.srv = {}; S.opp = {};
+  (S.boot.soggetti || []).forEach((x) => { S.sog[x.id] = x; });
+  (S.boot.servizi || []).forEach((x) => { S.srv[x.id] = x; });
+  (S.boot.opportunita || []).forEach((x) => { S.opp[x.id] = x; });
+}
+async function refreshRefs() { setRefs(await call('bootstrap')); }
+const nSog = (id) => id ? ((S.sog[id] || {}).nome || id) : '';
+const nSrv = (id) => id ? ((S.srv[id] || {}).nome || id) : '';
+const nOpp = (id) => id ? ((S.opp[id] || {}).nome || id) : '';
+const setList = (k) => String((S.boot.settings || {})[k] || '').split(',').map((x) => x.trim()).filter(Boolean);
+function optSog(sel, empty, role) {
+  const a = (S.boot.soggetti || []).filter((x) => x.attivo !== 'no' || x.id === sel).sort((p, q) => p.nome.localeCompare(q.nome, 'it'));
+  return [['', empty === undefined ? '—' : empty]].concat(a.map((x) => [x.id, x.nome]));
+}
+function optSrv(sel, empty) {
+  const a = (S.boot.servizi || []).filter((x) => x.attivo !== 'no' || x.id === sel).sort((p, q) => p.nome.localeCompare(q.nome, 'it'));
+  return [['', empty === undefined ? '—' : empty]].concat(a.map((x) => [x.id, x.nome]));
+}
+function optOpp(sel, empty) {
+  const a = (S.boot.opportunita || []).filter((x) => x.stato === 'aperta' || x.stato === 'sospesa' || x.id === sel).sort((p, q) => p.nome.localeCompare(q.nome, 'it'));
+  return [['', empty === undefined ? '—' : empty]].concat(a.map((x) => [x.id, x.nome + (x.cliente_id ? ' · ' + nSog(x.cliente_id) : '')]));
+}
+
+// ---------- download / lettura file ----------
+function downloadText(filename, text, mime) {
+  const blob = new Blob([text], { type: (mime || 'text/plain') + ';charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 4000);
+}
+function readFileText(file) {
+  return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.onerror = () => rej(new Error('Impossibile leggere il file')); r.readAsText(file, 'utf-8'); });
+}
+
+// ---------- router e shell ----------
+const ICON = {
+  home: '<path d="M3 11l9-8 9 8v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
+  timer: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/>',
+  users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17 4.5a3.5 3.5 0 0 1 0 7M21.5 20c0-2.6-1.5-4.5-3.7-5.4"/>',
+  tag: '<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  euro: '<path d="M18 6.5A7 7 0 1 0 18 17.5M4 10h10M4 14h10"/>',
+  receipt: '<path d="M5 3h14v18l-3-2-2 2-2-2-2 2-2-2-3 2zM9 8h6M9 12h6"/>',
+  chart: '<path d="M4 20V4M4 20h16M8 16v-5M12 16V8M16 16v-3"/>',
+  swap: '<path d="M7 4v13M3 13l4 4 4-4M17 20V7M13 11l4-4 4 4"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>',
+  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>'
+};
+const ico = (k) => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[k] + '</svg>';
+// m: mostrato nella barra inferiore del telefono
+const NAV = [
+  { id: 'dashboard', t: 'Dashboard', i: 'home', m: 'Home' },
+  { id: 'attivita', t: 'Attività', i: 'list', m: 'Attività' },
+  { id: 'timer', t: 'Timer', i: 'timer', m: 'Timer' },
+  { id: 'soggetti', t: 'Clienti e committenti', i: 'users' },
+  { id: 'servizi', t: 'Servizi e tariffe', i: 'tag' },
+  { id: 'opportunita', t: 'Opportunità commerciali', i: 'target' },
+  { id: 'compensi', t: 'Compensi, documenti e pagamenti', i: 'euro', m: 'Compensi' },
+  { id: 'spese', t: 'Spese e trasferte', i: 'receipt' },
+  { id: 'report', t: 'Report', i: 'chart' },
+  { id: 'import', t: 'Importazione ed esportazione', i: 'swap' },
+  { id: 'impostazioni', t: 'Impostazioni', i: 'gear' }
+];
+const VIEWS = {}; // id -> function render(params)
+
+function renderNav() {
+  const cur = S.view;
+  const mobileIds = NAV.filter((n) => n.m).map((n) => n.id);
+  $('#nav').innerHTML = '<span class="brand">Freelance Tracker</span>' +
+    NAV.map((n) => '<button data-go="' + n.id + '" class="' + (n.m ? '' : 'full ') + (cur === n.id ? 'on' : '') + '"' + (cur === n.id ? ' aria-current="page"' : '') + '>' + ico(n.i) + '<span class="lbl">' + esc(n.m && window.innerWidth < 900 ? n.m : n.t) + '</span></button>').join('') +
+    '<button data-go="menu" class="mobile-only ' + (cur === 'menu' || (!mobileIds.includes(cur) && cur !== 'menu') ? 'on' : '') + '">' + ico('menu') + '<span class="lbl">Altro</span></button>';
+}
+function go(view, params) {
+  S.view = view; S.params = params || {};
+  try { history.replaceState(null, '', '#' + view); } catch (e) { /* sandbox */ }
+  render();
+}
+async function render() {
+  renderNav();
+  const nav = NAV.find((n) => n.id === S.view);
+  $('#title').textContent = nav ? nav.t : (S.view === 'menu' ? 'Altro' : 'Freelance Tracker');
+  $('#fabSlot').innerHTML = '';
+  const v = $('#view');
+  v.innerHTML = '<div class="splash"><div class="spinner"></div>Caricamento…</div>';
+  window.scrollTo(0, 0);
+  const fn = VIEWS[S.view];
+  const token = (S.renderToken = (S.renderToken || 0) + 1);
+  try { await fn(v, S.params || {}, token); }
+  catch (e) { if (token === S.renderToken) v.innerHTML = '<div class="notice bad">' + esc(e.message) + '</div><button class="btn" data-go="' + S.view + '">Riprova</button>'; }
+}
+const stale = (token) => token !== S.renderToken;
+function fab(label, onClick) {
+  const b = document.createElement('button');
+  b.className = 'fab'; b.setAttribute('aria-label', label); b.title = label; b.textContent = '+';
+  b.onclick = onClick; $('#fabSlot').appendChild(b);
+}
+
+document.addEventListener('click', (e) => {
+  const g = e.target.closest('[data-go]');
+  if (g) { e.preventDefault(); go(g.dataset.go); }
+});
+window.addEventListener('resize', () => { renderNav(); });
+
+// ---------- barra del timer nell'intestazione ----------
+function timerElapsedNow() {
+  const t = S.timer && S.timer.attivo;
+  if (!t) return 0;
+  return t.elapsed_ms + (t.stato === 'in_corso' ? (performance.now() - S.timerRecv) : 0);
+}
+function setTimerState(ts) {
+  S.timer = ts; S.timerRecv = performance.now();
+}
+const clockTxt = (ms) => { const s = Math.max(0, Math.floor(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ':' : '') + String(m).padStart(h ? 2 : 1, '0') + ':' + String(x).padStart(2, '0'); };
+function tickChip() {
+  const chip = $('#timerChip'); const t = S.timer && S.timer.attivo;
+  if (!t) { chip.classList.remove('on'); return; }
+  chip.classList.add('on');
+  const el = timerElapsedNow();
+  const txt = t.tipo === 'countdown' ? clockTxt(Math.abs(t.durata_target_min * 60000 - el)) : clockTxt(el);
+  chip.innerHTML = '⏱ ' + (t.stato === 'in_pausa' ? '⏸ ' : '') + txt;
+  if (S.view === 'timer' && VIEWS.__timerTick) VIEWS.__timerTick();
+}
+setInterval(tickChip, 500);
+$('#timerChip').onclick = () => go('timer');
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState === 'visible' && S.boot && S.boot.initialized) {
+    try { setTimerState(await api('timerGet')); tickChip(); if (S.view === 'timer') render(); } catch (e) { /* silenzioso */ }
+  }
+});
+</script>
