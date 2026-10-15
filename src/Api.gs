@@ -109,6 +109,31 @@ function save_(table, rec) {
   return out;
 }
 
+/** Valida l'elenco dei trattamenti fiscali (JSON). Restituisce il JSON normalizzato, o null con errori accodati. */
+function validateRegimi_(text, errors) {
+  var arr;
+  try { arr = JSON.parse(text); } catch (e) { errors.push('Trattamenti fiscali: formato non valido'); return null; }
+  if (!Array.isArray(arr) || !arr.length) { errors.push('Trattamenti fiscali: serve almeno una voce'); return null; }
+  var seen = {}, out = [], n0 = errors.length;
+  arr.forEach(function (r) {
+    var nome = String((r && r.nome) || '').trim();
+    if (!nome) { errors.push('Trattamenti fiscali: ogni voce ha bisogno di un nome'); return; }
+    if (seen[lower_(nome)]) { errors.push('Trattamenti fiscali: nome ripetuto «' + nome + '»'); return; }
+    seen[lower_(nome)] = true;
+    var acc = isBlank_(r.accantonamento_pct) ? 0 : toNumber_(r.accantonamento_pct);
+    var rit = (r.ritenuta_pct === null || r.ritenuta_pct === undefined || r.ritenuta_pct === '') ? null : toNumber_(r.ritenuta_pct);
+    if (acc === null || isNaN(acc) || acc < 0 || acc > 100) errors.push('«' + nome + '»: accantonamento tra 0 e 100');
+    if (rit !== null && (isNaN(rit) || rit < 0 || rit > 100)) errors.push('«' + nome + '»: ritenuta tra 0 e 100');
+    out.push({ nome: nome, fattura: r.fattura === 'no' ? 'no' : 'si', accantonamento_pct: acc, ritenuta_pct: rit });
+  });
+  if (errors.length > n0) return null;
+  // le voci usate non possono sparire né essere rinominate
+  var used = {};
+  ['Servizi', 'Attivita', 'Compensi'].forEach(function (t) { readTable_(t).forEach(function (x) { if (x.trattamento_fiscale) used[x.trattamento_fiscale] = true; }); });
+  Object.keys(used).forEach(function (u) { if (!seen[lower_(u)]) errors.push('Il trattamento «' + u + '» è in uso: non si può eliminare né rinominare finché è assegnato a servizi, attività o compensi'); });
+  return errors.length > n0 ? null : JSON.stringify(out);
+}
+
 function saveSettings_(values) {
   var sh = sheet_(SETTINGS_SHEET), lr = sh.getLastRow();
   var cur = lr >= 2 ? sh.getRange(2, 1, lr - 1, 3).getValues() : [];
@@ -121,6 +146,7 @@ function saveSettings_(values) {
     if (d[3] === 'pct') { var n = toNumber_(v); if (n === null || isNaN(n) || n < 0 || n > 100) errors.push(k + ': percentuale tra 0 e 100'); else v = String(n); }
     if (d[3] === 'int' || d[3] === 'int0') { var i = toNumber_(v); if (i === null || isNaN(i) || i < (d[3] === 'int' ? 1 : 0)) errors.push(k + ': numero intero non valido'); else v = String(Math.round(i)); }
     if (d[3] === 'list' && !v) errors.push(k + ': l\'elenco non può essere vuoto');
+    if (d[3] === 'regimi') { var rg = validateRegimi_(v, errors); if (rg) v = rg; }
     values[k] = v;
   });
   failIf_(errors);
@@ -174,7 +200,7 @@ function list_(table, f) {
         return inRange_(c.data_maturazione, f.from, f.to) &&
           (!f.committente_id || c.committente_id === f.committente_id) && (!f.cliente_id || c._v.cliente_id === f.cliente_id) &&
           (!f.servizio_id || c._v.servizio_id === f.servizio_id) && (!f.opportunita_id || c._v.opportunita_id === f.opportunita_id) &&
-          (!f.stato_incasso || c._v.stato_incasso === f.stato_incasso) && (!f.stato_documento || c.stato_documento === f.stato_documento) &&
+          (!f.stato_incasso || c._v.stato_incasso === f.stato_incasso) && (!f.stage || c._v.stage === f.stage) && (!f.stato_documento || c._v.stato_documento === f.stato_documento) &&
           (!f.stato_compenso || c.stato_compenso === f.stato_compenso) && matchQ_(f.q, [c.descrizione, c.note]);
       });
       sortDesc_(rows, function (c) { return c.data_maturazione + c.creato_il; });
@@ -191,7 +217,7 @@ function list_(table, f) {
     }
     case 'Soggetti': case 'Servizi': case 'Opportunita': {
       rows = readTable_(table).filter(function (r) {
-        return (!f.attivo || r.attivo === f.attivo) && (!f.stato || r.stato === f.stato) && matchQ_(f.q, [r.nome, r.email, r.note, r.categoria]);
+        return (!f.attivo || r.attivo === f.attivo) && (!f.stato || r.stato === f.stato) && matchQ_(f.q, [r.nome, r.codice, r.email, r.note, r.categoria]);
       });
       rows.sort(function (a, b) { return lower_(a.nome) < lower_(b.nome) ? -1 : 1; });
       if (table === 'Opportunita') sortDesc_(rows, function (r) { return r.data_apertura; });

@@ -18,22 +18,24 @@ async function loadDemo() {
   const have = (await A('list', { table: 'Soggetti', filters: {} })).rows.some((x) => x.nome === 'VOS (esempio)');
   if (have) { toast('I dati di esempio sono già presenti', ''); return; }
   const sv = (table, record) => A('save', { table, record });
+  const reg = regimi(), FORF = (reg[0] || {}).nome, NOFAT = (reg.find((r) => r.fattura === 'no') || reg[0] || {}).nome;
   const silvio = await sv('Soggetti', { nome: 'Silvio (esempio)', ruoli: 'committente' });
   const vos = await sv('Soggetti', { nome: 'VOS (esempio)', tipo: 'azienda', ruoli: 'cliente', committente_predefinito_id: silvio.id });
   const pages = await sv('Soggetti', { nome: 'Pages Italia (esempio)', tipo: 'azienda', ruoli: 'cliente,committente' });
   const gen = await sv('Soggetti', { nome: 'Anna Bianchi, genitore (esempio)', ruoli: 'cliente,pagatore' });
-  const cons = await sv('Servizi', { nome: 'Consulenza (esempio)', categoria: 'consulenza', modalita_prezzo: 'oraria', tariffa: 50, fatturabile_default: 'si', colore: '#0f766e' });
-  const rip = await sv('Servizi', { nome: 'Ripetizioni (esempio)', categoria: 'ripetizioni', modalita_prezzo: 'oraria', tariffa: 25, colore: '#b45309' });
-  const gio = await sv('Servizi', { nome: 'Giornata in azienda (esempio)', categoria: 'consulenza', modalita_prezzo: 'giornaliera', tariffa: 280, arrotondamento_min: 0, colore: '#1d4ed8' });
-  const pro = await sv('Servizi', { nome: 'Promozione mutualistica (esempio)', categoria: 'promozione mutualistica', modalita_prezzo: 'nessuno', colore: '#7c3aed' });
+  const cons = await sv('Servizi', { nome: 'Consulenza (esempio)', codice: 'CONS01', categoria: 'consulenza', modalita_prezzo: 'oraria', tariffa: 50, trattamento_fiscale: FORF, colore: '#0f766e' });
+  const rip = await sv('Servizi', { nome: 'Ripetizioni (esempio)', codice: 'RIP01', categoria: 'ripetizioni', modalita_prezzo: 'oraria', tariffa: 25, trattamento_fiscale: NOFAT, colore: '#b45309' });
+  const gio = await sv('Servizi', { nome: 'Giornata in azienda (esempio)', codice: 'GIO01', categoria: 'consulenza', modalita_prezzo: 'giornaliera', tariffa: 280, arrotondamento_min: 0, trattamento_fiscale: FORF, colore: '#1d4ed8' });
+  const pro = await sv('Servizi', { nome: 'Promozione mutualistica (esempio)', codice: 'PRO01', categoria: 'promozione mutualistica', modalita_prezzo: 'nessuno', colore: '#7c3aed' });
   const today = ymdNow(), d = (n) => addDaysC(today, n);
   const opp = await sv('Opportunita', { nome: 'Contratto Pages Italia (esempio)', cliente_id: pages.id, servizio_id: pro.id, data_apertura: d(-20) });
-  await sv('Attivita', { data: today, ora_inizio: '09:00', ora_fine: '09:40', cliente_id: vos.id, servizio_id: cons.id, descrizione: 'Call riorganizzazione acquisti' });
-  const a2 = await sv('Attivita', { data: d(-1), durata_min: 95, cliente_id: vos.id, committente_id: silvio.id, servizio_id: cons.id, descrizione: 'Analisi fornitori' });
-  await sv('Attivita', { data: d(-2), durata_min: 480, cliente_id: pages.id, servizio_id: gio.id, descrizione: 'Giornata on site' });
-  await sv('Attivita', { data: d(-3), durata_min: 60, cliente_id: gen.id, servizio_id: rip.id, descrizione: 'Ripetizione di matematica' });
-  await sv('Attivita', { data: d(-4), durata_min: 50, cliente_id: pages.id, servizio_id: pro.id, opportunita_id: opp.id, descrizione: 'Incontro 1' });
-  const a6 = await sv('Attivita', { data: d(-9), durata_min: 70, cliente_id: pages.id, servizio_id: pro.id, opportunita_id: opp.id, descrizione: 'Incontro 2' });
+  await sv('Attivita', { data: today, ora_inizio: '09:00', ora_fine: '09:40', cliente_id: vos.id, servizio_id: cons.id });
+  const a2 = await sv('Attivita', { data: d(-1), durata_min: 95, cliente_id: vos.id, committente_id: silvio.id, servizio_id: cons.id });
+  await sv('Attivita', { data: d(-2), durata_min: 480, cliente_id: pages.id, servizio_id: gio.id });
+  await sv('Attivita', { data: d(-3), durata_min: 60, cliente_id: gen.id, servizio_id: rip.id });
+  await sv('Attivita', { data: d(-4), durata_min: 50, cliente_id: pages.id, servizio_id: pro.id, opportunita_id: opp.id });
+  const a6 = await sv('Attivita', { data: d(-9), durata_min: 70, cliente_id: pages.id, servizio_id: pro.id, opportunita_id: opp.id });
+  await sv('Attivita', { data: d(5), durata_min: 120, cliente_id: pages.id, servizio_id: cons.id }); // pianificata: compenso previsto
   const comps = (await A('list', { table: 'Compensi', filters: {} })).rows;
   const c = comps.find((x) => x.attivita_id === a2.id);
   await sv('Pagamenti', { compenso_id: c.id, importo: 40, metodo: 'bonifico', data: d(-1) });

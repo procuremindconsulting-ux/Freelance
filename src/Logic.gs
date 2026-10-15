@@ -61,12 +61,32 @@ function servizioDefaults_(m, ctx) {
   return m;
 }
 
+/**
+ * Controlli sul servizio a catalogo: codice alfanumerico univoco, trattamento fiscale presente nell'elenco.
+ * Modifica m (codice ripulito, nome canonico del regime). Restituisce l'elenco degli errori.
+ */
+function servizioChecks_(m, ctx, batchCodes) {
+  var errors = [];
+  var cod = String(m.codice === undefined || m.codice === null ? '' : m.codice).trim();
+  if (cod) {
+    if (!/^[A-Za-z0-9._\-\/]+$/.test(cod)) errors.push('Il codice può contenere solo lettere, numeri e . _ - /');
+    var dup = readTable_('Servizi').filter(function (s) { return s.id !== m.id && lower_(s.codice) === lower_(cod); })[0];
+    if (dup) errors.push('Il codice «' + cod + '» è già usato dal servizio «' + dup.nome + '»');
+    if (batchCodes) { if (batchCodes[lower_(cod)]) errors.push('Il codice «' + cod + '» è ripetuto nel file'); else batchCodes[lower_(cod)] = true; }
+  }
+  m.codice = cod;
+  var reg = regimeByName_({ regimi: parseRegimi_(ctx.settings) }, m.trattamento_fiscale);
+  if (m.modalita_prezzo !== 'nessuno' && !reg) errors.push('Scegli il trattamento fiscale del servizio (serve per i compensi)');
+  else if (!isBlank_(m.trattamento_fiscale) && !reg) errors.push('Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
+  if (reg) m.trattamento_fiscale = reg.nome;
+  return errors;
+}
+
 function saveServizio_(input) {
   return saveGeneric_('Servizi', input, {
     before: function (m, ex, ctx) {
-      if (!ex) {
-        servizioDefaults_(m, ctx);
-      }
+      if (!ex) servizioDefaults_(m, ctx);
+      failIf_(servizioChecks_(m, ctx));
       return m;
     }
   });
@@ -80,6 +100,7 @@ function saveOpportunita_(input) {
         var c = findById_('Soggetti', m.cliente_id);
         if (c) m.committente_id = c.committente_predefinito_id || c.id;
       }
+      if (!m.categoria && m.servizio_id) { var sv = findById_('Servizi', m.servizio_id); if (sv) m.categoria = sv.categoria || ''; }
       var da = normDate_(m.data_apertura), dc = normDate_(m.data_chiusura);
       if (da && dc && dc < da) throw new AppError('VALIDAZIONE', 'La data di chiusura precede la data di apertura.');
       return m;
@@ -143,11 +164,20 @@ function prepareAttivita_(input, existing, ctx) {
     m.tariffa_snap = (!isBlank_(tIn) && !stale) ? tIn : (srv ? srv.tariffa : '');
   }
   if (!m.categoria && srv) m.categoria = srv.categoria || '';
-  if (isBlank_(m.fatturabile)) m.fatturabile = srv ? (srv.fatturabile_default || 'da_verificare') : 'da_verificare';
+  // il titolo dell'attività è il nome del prodotto a catalogo
+  var oldSrv = existing && existing.servizio_id ? findById_('Servizi', existing.servizio_id) : null;
+  if (srv && (!m.descrizione || (srvChanged && oldSrv && m.descrizione === oldSrv.nome))) m.descrizione = srv.nome;
+
+  // trattamento fiscale: dal servizio, modificabile sulla singola attività
+  var tIn2 = input.trattamento_fiscale;
+  var staleT = srvChanged && !isBlank_(tIn2) && lower_(tIn2) === lower_(existing.trattamento_fiscale);
+  if (!existing || srvChanged || isBlank_(m.trattamento_fiscale)) m.trattamento_fiscale = (!isBlank_(tIn2) && !staleT) ? tIn2 : (srv ? srv.trattamento_fiscale : '');
+  var reg = regimeByName_({ regimi: parseRegimi_(ctx.settings) }, m.trattamento_fiscale);
+  if (reg) m.trattamento_fiscale = reg.nome;
+  m.fatturabile = reg ? reg.fattura : 'da_verificare';
 
   // committente predefinito: uguale al cliente, o committente predefinito del cliente
   if (!m.committente_id && cli) m.committente_id = cli.committente_predefinito_id || cli.id;
-  if (!m.committente_id && srv && srv.committente_predefinito_id) m.committente_id = srv.committente_predefinito_id;
   m.committente_uguale = (m.committente_id && m.cliente_id) ? (m.committente_id === m.cliente_id ? 'si' : 'no') : '';
 
   if (isBlank_(m.origine)) m.origine = input.timer_id ? 'timer' : 'manuale';
@@ -174,27 +204,45 @@ function prepareAttivita_(input, existing, ctx) {
   tmp.importo_compenso = importo === null ? '' : importo;
   tmp.compenso_tipo = tipo;
   if (importo !== null && importo < 0) res0.errors.push('Il compenso non può essere negativo');
+  if (importo !== null && !reg) res0.errors.push(isBlank_(m.trattamento_fiscale) ? 'Scegli il trattamento fiscale: serve per il compenso' : 'Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
+
+  // stato del compenso: prestazione svolta (maturato) o solo pianificata (previsto)
+  var sc = input.stato_compenso === 'previsto' || input.stato_compenso === 'maturato' ? input.stato_compenso : '';
+  if (!existing && !sc) sc = tmp.data > todayRome_() ? 'previsto' : 'maturato';
 
   failIf_(res0.errors);
-  return { rec: tmp, importo: importo, tipo: tipo };
+  return { rec: tmp, importo: importo, tipo: tipo, statoCompenso: sc };
+}
+
+/** Campi del compenso che derivano dal trattamento fiscale e dai documenti emessi (scritti per leggibilità del foglio). */
+function derivedCompensoFields_(c, settings, docSum) {
+  var reg = regimeByName_({ regimi: parseRegimi_(settings) }, c.trattamento_fiscale);
+  var fattura = reg ? reg.fattura === 'si' : true;
+  var imp = num_(c.importo_lordo);
+  var rit = !isBlank_(c.ritenuta_pct) || (reg && reg.ritenuta_pct !== null);
+  var sd = c.stato_compenso !== 'maturato' ? '' : (!fattura ? 'nessuna_fattura' : (imp > 0 && docSum + 0.004 >= imp ? 'emesso' : (docSum > 0 ? 'parziale' : 'da_emettere')));
+  return { fatturabile: reg ? reg.fattura : 'da_verificare', ritenuta_applica: rit ? 'si' : 'no', stato_documento: sd };
+}
+
+function emessiSum_(compensoId) {
+  return sumField_(readTable_('Documenti').filter(function (d) { return d.compenso_id === compensoId && d.stato === 'emesso'; }), 'importo');
 }
 
 /** Costruisce (senza scrivere) il record Compenso collegato a un'attività. */
-function newCompensoRecord_(att, importo, srv, ctx) {
-  var r = normalizeRecord_('Compensi', {
+function newCompensoRecord_(att, importo, srv, ctx, stato) {
+  var base = {
     attivita_id: att.id, opportunita_id: att.opportunita_id, committente_id: att.committente_id,
-    descrizione: att.descrizione, data_maturazione: att.data, importo_lordo: importo, stato_compenso: 'maturato',
-    fatturabile: att.fatturabile, stato_documento: att.fatturabile === 'si' ? 'da_emettere' : 'da_verificare',
-    trattamento_fiscale: srv ? srv.trattamento_fiscale : '',
-    accantonamento_pct: srv ? srv.accantonamento_pct : '',
-    ritenuta_applica: srv ? (srv.ritenuta_default || 'no') : 'no', ritenuta_pct: srv ? srv.ritenuta_pct : ''
-  }, { settings: ctx.settings, exists: function (t, id) { return (t === 'Attivita' && id === att.id) || ctx.exists(t, id); } }, {});
+    descrizione: att.descrizione, data_maturazione: att.data, importo_lordo: importo, stato_compenso: stato || 'maturato',
+    trattamento_fiscale: att.trattamento_fiscale,
+    accantonamento_pct: srv ? srv.accantonamento_pct : '', ritenuta_pct: srv ? srv.ritenuta_pct : ''
+  };
+  var r = normalizeRecord_('Compensi', Object.assign(base, derivedCompensoFields_(base, ctx.settings, 0)), { settings: ctx.settings, exists: function (t, id) { return (t === 'Attivita' && id === att.id) || ctx.exists(t, id); } }, {});
   failIf_(r.errors);
   return r.rec;
 }
 
 /** Allinea (crea/aggiorna/elimina) il Compenso collegato all'attività. Restituisce il compenso o null. */
-function syncCompenso_(att, importo, srv, ctx) {
+function syncCompenso_(att, importo, srv, ctx, stato) {
   var comp = readTable_('Compensi').filter(function (c) { return c.attivita_id === att.id; })[0] || null;
   if (importo === null || importo === undefined) {
     if (comp) {
@@ -205,9 +253,8 @@ function syncCompenso_(att, importo, srv, ctx) {
     }
     return null;
   }
-  var stDoc = att.fatturabile === 'si' ? 'da_emettere' : 'da_verificare';
   if (!comp) {
-    var nr = newCompensoRecord_(att, importo, srv, ctx);
+    var nr = newCompensoRecord_(att, importo, srv, ctx, stato);
     nr.id = newId_('Compensi');
     stamp_(nr, true);
     insertMany_('Compensi', [nr]);
@@ -215,9 +262,10 @@ function syncCompenso_(att, importo, srv, ctx) {
   }
   var upd = Object.assign({}, comp, {
     importo_lordo: importo, committente_id: att.committente_id, data_maturazione: att.data,
-    opportunita_id: att.opportunita_id, fatturabile: att.fatturabile, descrizione: comp.descrizione || att.descrizione
+    opportunita_id: att.opportunita_id, descrizione: att.descrizione || comp.descrizione, trattamento_fiscale: att.trattamento_fiscale
   });
-  if (comp.stato_documento === 'da_verificare' || comp.stato_documento === 'da_emettere') upd.stato_documento = stDoc;
+  if (stato) upd.stato_compenso = stato;
+  Object.assign(upd, derivedCompensoFields_(upd, ctx.settings, emessiSum_(comp.id)));
   var r2 = normalizeRecord_('Compensi', upd, ctx, { isUpdate: true });
   failIf_(r2.errors);
   r2.rec.id = comp.id; r2.rec.creato_il = comp.creato_il;
@@ -252,7 +300,7 @@ function saveAttivita_(input) {
   var srv = rec.servizio_id ? findById_('Servizi', rec.servizio_id) : null;
   // il compenso prima dell'attività: se fallisce, nulla viene scritto
   if (existing) updateRecord_('Attivita', rec); else insertMany_('Attivita', [rec]);
-  try { syncCompenso_(rec, p.importo, srv, ctx); }
+  try { syncCompenso_(rec, p.importo, srv, ctx, p.statoCompenso); }
   catch (e) {
     if (existing) updateRecord_('Attivita', existing); else deleteRecord_('Attivita', rec.id);
     throw e;
@@ -268,41 +316,42 @@ function saveAttivita_(input) {
 
 function saveCompenso_(input) {
   var out = saveGeneric_('Compensi', input, {
-    before: function (m, ex) {
+    before: function (m, ex, ctx) {
       if (!m.data_maturazione) m.data_maturazione = todayRome_();
-      if (!m.committente_id) {
-        var a = m.attivita_id ? findById_('Attivita', m.attivita_id) : null;
-        var o = m.opportunita_id ? findById_('Opportunita', m.opportunita_id) : null;
-        m.committente_id = (a && a.committente_id) || (o && o.committente_id) || '';
-      }
+      var a = m.attivita_id ? findById_('Attivita', m.attivita_id) : null;
+      var o = m.opportunita_id ? findById_('Opportunita', m.opportunita_id) : null;
+      if (!m.committente_id) m.committente_id = (a && a.committente_id) || (o && o.committente_id) || '';
+      if (!m.descrizione) { var sv = o && o.servizio_id ? findById_('Servizi', o.servizio_id) : null; m.descrizione = (sv && sv.nome) || (o && o.nome) || (a && a.descrizione) || ''; }
       if (m.attivita_id) {
         var other = readTable_('Compensi').filter(function (c) { return c.attivita_id === m.attivita_id && c.id !== m.id; })[0];
         if (other) throw new AppError('DUPLICATO', 'Esiste già un compenso collegato a questa attività (' + other.id + ').');
       }
+      var reg = regimeByName_({ regimi: parseRegimi_(ctx.settings) }, m.trattamento_fiscale);
+      if (!reg) throw new AppError('VALIDAZIONE', 'Scegli il trattamento fiscale del compenso.');
+      m.trattamento_fiscale = reg.nome;
       return m;
     },
     after: function (rec) {
       if (rec.attivita_id) { // mantiene allineata l'attività
         var a = findById_('Attivita', rec.attivita_id);
-        if (a && num_(a.importo_compenso) !== num_(rec.importo_lordo)) {
-          a.importo_compenso = rec.importo_lordo; a.compenso_tipo = 'manuale'; stamp_(a, false);
+        if (a && (num_(a.importo_compenso) !== num_(rec.importo_lordo) || a.trattamento_fiscale !== rec.trattamento_fiscale)) {
+          a.importo_compenso = rec.importo_lordo; a.compenso_tipo = 'manuale'; a.trattamento_fiscale = rec.trattamento_fiscale; stamp_(a, false);
           updateRecord_('Attivita', a);
         }
       }
+      refreshCompensoDerived_(rec.id);
     }
   });
-  return out;
+  return findById_('Compensi', out.id) || out;
 }
 
-/** Ricalcola lo stato documento in base ai documenti emessi (solo da/verso stati automatici). */
-function refreshDocStatus_(compensoId) {
+/** Ricalcola fatturabile / stato documento / ritenuta del compenso da trattamento fiscale e documenti emessi. */
+function refreshCompensoDerived_(compensoId) {
   var c = findById_('Compensi', compensoId);
   if (!c) return;
-  var emessi = sumField_(readTable_('Documenti').filter(function (d) { return d.compenso_id === compensoId && d.stato === 'emesso'; }), 'importo');
-  var imp = num_(c.importo_lordo), next = c.stato_documento;
-  if (emessi + 0.004 >= imp && imp > 0) next = 'emesso';
-  else if (c.stato_documento === 'emesso') next = 'da_emettere';
-  if (next !== c.stato_documento) { c.stato_documento = next; stamp_(c, false); updateRecord_('Compensi', c); }
+  var d = derivedCompensoFields_(c, readSettings_(), emessiSum_(compensoId)), ch = false;
+  Object.keys(d).forEach(function (k) { if (c[k] !== d[k]) { c[k] = d[k]; ch = true; } });
+  if (ch) { stamp_(c, false); updateRecord_('Compensi', c); }
 }
 
 function saveDocumento_(input) {
@@ -313,7 +362,7 @@ function saveDocumento_(input) {
       return m;
     }
   });
-  refreshDocStatus_(rec.compenso_id);
+  refreshCompensoDerived_(rec.compenso_id);
   return rec;
 }
 
@@ -392,6 +441,6 @@ function removeRecord_(table, id) {
     default: block('Eliminazione non consentita per questa tabella.');
   }
   deleteRecord_(table, id);
-  if (table === 'Documenti') refreshDocStatus_(rec.compenso_id);
+  if (table === 'Documenti') refreshCompensoDerived_(rec.compenso_id);
   return { id: id };
 }

@@ -128,22 +128,30 @@ function renderImpPreview(box) {
 VIEWS.impostazioni = async function (v) {
   const s = S.boot.settings || {};
   let theme = 'auto'; try { theme = localStorage.getItem('ft-theme') || 'auto'; } catch (e) { /* storage non disponibile */ }
-  v.innerHTML = '<div class="card"><h2>Parametri</h2><div class="form" id="setForm">' +
-    fInput('accantonamento_pct', 'Accantonamento prudenziale gestionale (%)', s.accantonamento_pct, { type: 'number', min: 0, max: 100, step: '0.5', hint: 'Stima interna applicata al lordo. Non è un calcolo ufficiale delle imposte.' }) +
-    fInput('ritenuta_pct', 'Ritenuta d\'acconto predefinita (%)', s.ritenuta_pct, { type: 'number', min: 0, max: 100, step: '0.5', hint: 'Valore iniziale: si applica solo dove la attivi per servizio o compenso.' }) +
+  const regRow = (r) => '<div class="reg-row">' + fInput('r_nome', 'Nome', r.nome) + fCheck('r_fattura', 'Prevede fattura', r.fattura !== 'no') +
+    fInput('r_acc', 'Accantonamento %', r.accantonamento_pct, { type: 'number', min: 0, max: 100, step: '0.5' }) +
+    fInput('r_rit', 'Ritenuta %', r.ritenuta_pct === null || r.ritenuta_pct === undefined ? '' : r.ritenuta_pct, { type: 'number', min: 0, max: 100, step: '0.5', ph: 'nessuna' }) +
+    '<button type="button" class="btn sm danger" data-regdel aria-label="Elimina trattamento">✕</button></div>';
+  v.innerHTML = '<div class="card"><h2>Trattamenti fiscali</h2><p class="small">Ogni servizio e ogni compenso ha un trattamento fiscale. Decide <b>se si emette fattura</b>, <b>quanto accantonare</b> (percentuale del lordo, stima interna) e se c\'è <b>ritenuta d\'acconto</b> (lascia vuoto se non è prevista). Le percentuali si possono ritoccare caso per caso su servizio e compenso. Un trattamento già usato non si può eliminare né rinominare.</p>' +
+    '<div id="regList">' + regimi().map(regRow).join('') + '</div><div class="row"><button class="btn sm" id="regAdd">+ Aggiungi trattamento</button></div></div>' +
+    '<div class="card"><h2>Elenchi e parametri</h2><div class="form" id="setForm">' +
     fInput('arrotondamento_default_min', 'Arrotondamento predefinito nuovi servizi a ore (min)', s.arrotondamento_default_min, { type: 'number', min: 0, step: 1, hint: '15 = per eccesso al quarto d\'ora; 0 = nessuno' }) +
     fInput('durata_giornata_default_min', 'Durata giornata predefinita (min)', s.durata_giornata_default_min, { type: 'number', min: 1, step: 1 }) +
     fArea('metodi_pagamento', 'Metodi di pagamento (separati da virgola)', s.metodi_pagamento, { cls: 'full', rows: 2 }) +
-    fArea('categorie_servizio', 'Categorie di servizio', s.categorie_servizio, { cls: 'full', rows: 3 }) +
-    fArea('categorie_spesa', 'Categorie di spesa', s.categorie_spesa, { cls: 'full', rows: 2 }) +
-    fArea('stati_documento', 'Stati del documento', s.stati_documento, { cls: 'full', rows: 2 }) +
-    fArea('trattamenti_fiscali', 'Trattamenti fiscali suggeriti (facoltativo)', s.trattamenti_fiscali, { cls: 'full', rows: 2 }) +
-    '</div><div class="row" style="margin-top:12px"><button class="btn primary" id="setSave">Salva impostazioni</button></div></div>' +
-    '<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>' +
-    '<div class="card"><h2>Informazioni</h2><p class="small">Account: <b>' + esc(S.boot.email || 'n.d.') + '</b><br>Fuso orario: Europe/Rome · Valuta: euro<br>Versione schema dati: ' + esc(s.schema_version) + '<br>' + (S.boot.ss_url ? '<a href="' + esc(S.boot.ss_url) + '" target="_blank" rel="noopener">Apri il Google Sheet database</a>' : '') + '</p>' +
-    '<p class="small muted">Freelance Tracker è un gestionale personale: non sostituisce la contabilità ufficiale né il commercialista. Le impostazioni fiscali sono tue scelte configurabili e non vengono mai dedotte automaticamente.</p></div>';
+    fArea('categorie_servizio', 'Categorie di servizio (separate da virgola)', s.categorie_servizio, { cls: 'full', rows: 3 }) +
+    fArea('categorie_spesa', 'Categorie di spesa (separate da virgola)', s.categorie_spesa, { cls: 'full', rows: 2 }) +
+    '</div></div><div class="row"><button class="btn primary" id="setSave">Salva impostazioni</button></div>' +
+    '<div class="card" style="margin-top:12px"><h2>Informazioni</h2><p class="small">Account: <b>' + esc(S.boot.email || 'n.d.') + '</b><br>Fuso orario: Europe/Rome · Valuta: euro<br>Versione schema dati: ' + esc(s.schema_version) + '<br>' + (S.boot.ss_url ? '<a href="' + esc(S.boot.ss_url) + '" target="_blank" rel="noopener">Apri il Google Sheet database</a>' : '') + '</p>' +
+    '<p class="small muted">Freelance Tracker è un gestionale personale: non sostituisce la contabilità ufficiale né il commercialista. Le impostazioni fiscali sono tue scelte configurabili e non vengono mai dedotte automaticamente.</p></div>' +
+    '<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>';
+  $('#regList', v).addEventListener('click', (e) => { const d = e.target.closest('[data-regdel]'); if (d) d.closest('.reg-row').remove(); });
+  $('#regAdd', v).onclick = () => { $('#regList', v).insertAdjacentHTML('beforeend', regRow({ nome: '', fattura: 'si', accantonamento_pct: 0, ritenuta_pct: null })); };
   $('#setSave', v).onclick = (e) => guard(e.currentTarget, async () => {
     const vals = readForm($('#setForm', v));
+    vals.regimi_fiscali = JSON.stringify($$('.reg-row', v).map((row) => {
+      const g = (n) => $('[name="' + n + '"]', row);
+      return { nome: g('r_nome').value.trim(), fattura: g('r_fattura').checked ? 'si' : 'no', accantonamento_pct: g('r_acc').value === '' ? 0 : Number(g('r_acc').value), ritenuta_pct: g('r_rit').value === '' ? null : Number(g('r_rit').value) };
+    }));
     const st = await call('saveSettings', { values: vals });
     S.boot.settings = st; toast('Impostazioni salvate', 'ok');
   });

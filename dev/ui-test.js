@@ -32,6 +32,15 @@ async function step(name, fn) {
   const shot = async (n) => { if (SHOTS) await page.screenshot({ path: path.join(OUT, n + '.png') }); };
   const toastText = async () => { const t = await page.locator('.toast').first().textContent({ timeout: 5000 }); lastToast = t; return t; };
   const expectToast = async (sub) => { await page.waitForFunction((x) => (document.getElementById('toastRoot').textContent || '').includes(x), sub, { timeout: 6000 }); lastToast = sub; };
+  const pick = async (scope, name, text) => {
+    const w = `${scope} .combo:has([name="${name}"])`;
+    const inp = page.locator(w + ' .combo-in');
+    await inp.click();
+    if (text === '') { await page.locator(w + ' .combo-item.none').click(); return; }
+    await inp.fill(text);
+    await page.locator(w + ' .combo-item:not(.none):not(.create)').first().click();
+  };
+  const comboText = (scope, name) => page.locator(`${scope} .combo:has([name="${name}"]) .combo-in`).inputValue();
   const noOverflow = async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
 
   console.log('\nInterfaccia (mobile 390×844)');
@@ -61,7 +70,7 @@ async function step(name, fn) {
 
   await step('dashboard con dati: KPI, grafici, tabelle, nessun overflow orizzontale', async () => {
     const txt = await page.textContent('#view');
-    ['Ore oggi', 'Compensi maturati', 'Fatturato / documentato', 'Da incassare', 'Incassato', 'Spese addebitate', 'Spese effettive inserite'].forEach((k) => assert.ok(txt.includes(k), k));
+    ['Ore oggi', 'Compensi maturati', 'Fatturato (documentato)', 'Da incassare', 'Incassato', 'Spese addebitate', 'Spese effettive inserite'].forEach((k) => assert.ok(txt.includes(k), k));
     assert.ok(await page.locator('svg.chart').count() >= 3, 'grafici');
     assert.ok(await noOverflow());
     await shot('03-dashboard');
@@ -70,11 +79,12 @@ async function step(name, fn) {
     await page.selectOption('[data-f="periodo"]', 'tutto');
     await page.waitForFunction(() => (document.querySelector('[data-f="periodo"]') || {}).value === 'tutto');
     await page.waitForSelector('.kpis');
-    await page.selectOption('[data-f="committente_id"]', { label: 'Silvio' });
+    await pick('#view', 'committente_id', 'silv');
+    await page.waitForFunction(() => /Silvio/.test(document.querySelector('.combo-in') ? document.body.textContent : ''));
     await page.waitForTimeout(400);
-    const txt = await page.textContent('#view');
-    assert.ok(txt.includes('Silvio'));
-    await page.selectOption('[data-f="committente_id"]', '');
+    assert.strictEqual(await comboText('#view', 'committente_id'), 'Silvio');
+    await pick('#view', 'committente_id', '');
+    await page.waitForTimeout(300);
   });
 
   await step('navigazione: barra inferiore su telefono, menu «Altro»', async () => {
@@ -91,45 +101,65 @@ async function step(name, fn) {
     await page.waitForSelector('.fab');
     await page.click('.fab');
     await page.waitForSelector('#attForm');
-    await page.selectOption('.modal [name="cliente_id"]', { label: 'VOS' });
-    // committente precompilato con il predefinito del cliente (Silvio)
-    assert.strictEqual(await page.locator('.modal [name="committente_id"] option:checked').textContent(), 'Silvio');
+    await pick('.modal', 'servizio_id', 'consul');
+    assert.strictEqual(await page.inputValue('.modal [name="trattamento_fiscale"]'), 'Fattura - regime forfettario', 'trattamento dal servizio');
+    assert.ok((await page.textContent('#regHint')).includes('accantonamento 25%'));
+    await pick('.modal', 'cliente_id', 'vos');
+    // committente precompilato con il committente abituale del cliente (Silvio)
+    assert.strictEqual(await comboText('.modal', 'committente_id'), 'Silvio');
     assert.ok((await page.textContent('#cmFlag')).includes('no'));
-    await page.selectOption('.modal [name="servizio_id"]', { label: 'Consulenza' });
     await page.fill('.modal [name="ora_inizio"]', '10:00');
     await page.fill('.modal [name="ora_fine"]', '10:40');
     await page.dispatchEvent('.modal [name="ora_fine"]', 'change');
     assert.strictEqual(await page.inputValue('.modal [name="durata_min"]'), '40');
     assert.ok((await page.textContent('#attPrev')).includes('45 min'), 'durata fatturabile 45');
     assert.strictEqual(await page.inputValue('.modal [name="importo_compenso"]'), '37.5');
-    await page.fill('.modal [name="descrizione"]', 'Test UI');
+    assert.strictEqual(await page.locator('.modal [name="stato_compenso"]').inputValue(), 'maturato', 'data odierna → maturato');
     await shot('05-nuova-attivita');
     await page.click('.modal footer .primary');
     await expectToast('Attività salvata');
     await page.waitForSelector('[data-att]');
-    assert.ok((await page.textContent('#view')).includes('Test UI'));
+    assert.ok((await page.textContent('#view')).includes('Consulenza'), 'titolo = nome del servizio');
+  });
+
+  await step('campo con ricerca: l\'elenco si filtra mentre scrivi e permette di creare al volo', async () => {
+    await page.click('.fab');
+    await page.waitForSelector('#attForm');
+    const inp = page.locator('.modal .combo:has([name="cliente_id"]) .combo-in');
+    await inp.click(); await inp.fill('pag');
+    const items = await page.locator('.modal .combo:has([name="cliente_id"]) .combo-item:not(.none):not(.create)').allTextContents();
+    assert.ok(items.length === 1 && items[0].startsWith('Pages'), 'filtrato: ' + items.join('|'));
+    await inp.fill('Cliente Nuovo Combo');
+    assert.ok(await page.locator('.modal .combo:has([name="cliente_id"]) .combo-item.create').count() === 1, 'voce «Crea cliente»');
+    await page.locator('.modal .combo:has([name="cliente_id"]) .combo-item.create').click();
+    await page.waitForSelector('.overlay:last-child #sogForm');
+    assert.strictEqual(await page.inputValue('.overlay:last-child [name="nome"]'), 'Cliente Nuovo Combo');
+    await page.click('.overlay:last-child footer .primary');
+    await expectToast('Soggetto salvato');
+    await page.waitForFunction(() => document.querySelector('.modal #attForm .combo .combo-in') && [...document.querySelectorAll('.modal #attForm .combo-in')].some((i) => i.value === 'Cliente Nuovo Combo'));
+    assert.strictEqual(await comboText('.modal', 'committente_id'), 'Cliente Nuovo Combo', 'committente = cliente appena creato');
+    await page.click('.modal header [data-x]');
   });
 
   await step('compenso manuale sostituisce il calcolo', async () => {
     await page.click('.fab');
     await page.waitForSelector('#attForm');
-    await page.selectOption('.modal [name="servizio_id"]', { label: 'Consulenza' });
+    await pick('.modal', 'servizio_id', 'consul');
     await page.fill('.modal [name="durata_min"]', '60');
     await page.dispatchEvent('.modal [name="durata_min"]', 'input');
     assert.strictEqual(await page.inputValue('.modal [name="importo_compenso"]'), '50');
     await page.fill('.modal [name="importo_compenso"]', '70');
     await page.dispatchEvent('.modal [name="importo_compenso"]', 'input');
     assert.ok((await page.textContent('#attPrev')).includes('manuale'));
-    await page.fill('.modal [name="descrizione"]', 'Manuale 70');
     await page.click('.modal footer .primary');
     await expectToast('70,00');
   });
 
   await step('modifica attività e documento/incasso derivati; elimina con conferma', async () => {
     await page.waitForSelector('[data-att]');
-    await page.click('[data-att]:has-text("Manuale 70")');
+    await page.locator('[data-att]:has-text("70,00")').first().click();
     await page.waitForSelector('#attForm');
-    assert.ok((await page.textContent('.modal')).includes('Documento e pagamento'));
+    assert.ok((await page.textContent('.modal')).includes('Dove si trova il compenso'));
     await page.click('.modal footer .danger');
     await page.waitForSelector('.modal:has-text("Eliminare l\'attività?")');
     await page.click('.overlay:last-child footer .danger');
@@ -139,7 +169,12 @@ async function step(name, fn) {
   await step('compensi: aggiunta pagamento parziale e saldo residuo', async () => {
     await page.click('.nav button[data-go="compensi"]');
     await page.waitForSelector('[data-cmp]');
-    await page.click('[data-cmp]:has-text("Test UI")');
+    assert.ok(await page.locator('.stage').count() === 5, 'serbatoi');
+    assert.ok(await page.locator('.fab').count() === 0, 'nessun inserimento manuale dei compensi');
+    await page.click('[data-stage="maturato"]');
+    await page.waitForSelector('[data-cmp]');
+    await shot('06b-serbatoi');
+    await page.locator('[data-cmp]:has-text("37,50")').first().click();
     await page.waitForSelector('#cPag');
     await page.click('#cPag');
     await page.fill('.overlay:last-child [name="importo"]', '10');
@@ -165,7 +200,7 @@ async function step(name, fn) {
   await step('timer: avvio, pausa, ripresa, stop → scheda precompilata; riapertura mantiene il tempo', async () => {
     await page.click('.nav button[data-go="timer"]');
     await page.waitForSelector('#tStart');
-    await page.selectOption('#view [name="cliente_id"]', { label: 'Pages Italia' });
+    await pick('#view', 'cliente_id', 'pages');
     await page.fill('#view [name="nota"]', 'Riunione timer');
     await page.click('#tStart');
     await page.waitForSelector('#tPause');
@@ -185,8 +220,8 @@ async function step(name, fn) {
     await page.click('#tStop');
     await page.waitForSelector('#attForm');
     assert.strictEqual(await page.inputValue('.modal [name="durata_min"]'), '20');
-    assert.strictEqual(await page.locator('.modal [name="cliente_id"] option:checked').textContent(), 'Pages Italia');
-    await page.selectOption('.modal [name="servizio_id"]', { label: 'Consulenza' });
+    assert.strictEqual(await comboText('.modal', 'cliente_id'), 'Pages Italia');
+    await pick('.modal', 'servizio_id', 'consul');
     await page.click('.modal footer .primary');
     await expectToast('Attività salvata');
     await page.waitForSelector('#tStart');
@@ -223,6 +258,21 @@ async function step(name, fn) {
     await page.click('#view [data-go="servizi"]');
     await page.waitForSelector('[data-srv]');
     assert.ok((await page.textContent('#view')).includes('Promozione mutualistica'));
+    assert.ok((await page.textContent('#view')).includes('CONS01'), 'codice a catalogo');
+    await page.click('.fab');
+    await page.fill('.modal [name="nome"]', 'Corso apnea');
+    await page.fill('.modal [name="codice"]', 'cons01');
+    await page.selectOption('.modal [name="trattamento_fiscale"]', { index: 1 });
+    await page.click('.modal footer .primary');
+    await expectToast('già usato');
+    await page.fill('.modal [name="codice"]', 'APN01');
+    await page.locator('.modal .combo:has([name="categoria"]) .combo-in').fill('Formazione sub');
+    await page.locator('.modal .combo:has([name="categoria"]) .combo-item.create').click();
+    await expectToast('Categoria');
+    assert.strictEqual(await comboText('.modal', 'categoria'), 'Formazione sub');
+    await page.click('.modal footer .primary');
+    await expectToast('Servizio salvato');
+    await page.waitForSelector('[data-srv]:has-text("APN01")');
     await shot('10-servizi');
   });
 
@@ -233,10 +283,11 @@ async function step(name, fn) {
     await page.click('[data-opp]');
     await page.waitForSelector('#oC');
     const t = await page.textContent('.modal');
-    assert.ok(t.includes('Spese addebitate') && t.includes('Ore effettive') && t.includes('Incontro 2'));
+    assert.ok(t.includes('Spese addebitate') && t.includes('Ore effettive') && t.includes('Promozione mutualistica'));
     await shot('11-opportunita');
     await page.click('#oC');
-    await page.waitForSelector('.modal:has-text("Nuovo compenso")');
+    await page.waitForSelector('.modal:has-text("Registra compenso")');
+    await page.selectOption('.modal [name="trattamento_fiscale"]', { index: 1 });
     await page.fill('.modal [name="importo_lordo"]', '1250');
     await page.click('.modal footer .primary');
     await expectToast('Compenso salvato');
@@ -300,10 +351,11 @@ async function step(name, fn) {
   await step('impostazioni: salvataggio e validazione percentuale', async () => {
     await page.click('.nav button[data-go="menu"]'); await page.click('#view [data-go="impostazioni"]');
     await page.waitForSelector('#setSave');
-    await page.fill('[name="accantonamento_pct"]', '130');
+    assert.strictEqual(await page.locator('.reg-row').count(), 3, 'tre trattamenti fiscali predefiniti');
+    await page.locator('.reg-row').first().locator('[name="r_acc"]').fill('130');
     await page.click('#setSave');
-    await expectToast('percentuale');
-    await page.fill('[name="accantonamento_pct"]', '30');
+    await expectToast('tra 0 e 100');
+    await page.locator('.reg-row').first().locator('[name="r_acc"]').fill('30');
     await page.click('#setSave');
     await expectToast('salvate');
     await shot('15-impostazioni');

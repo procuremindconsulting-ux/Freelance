@@ -26,28 +26,30 @@ function page() {
 
 function seed(env) {
   const ok = env.ok;
+  const FORF = 'Fattura - regime forfettario', NOFAT = 'Nessuna fattura';
   const sog = (nome, extra) => ok('save', { table: 'Soggetti', record: Object.assign({ nome }, extra || {}) });
   const silvio = sog('Silvio', { ruoli: 'committente' });
   const vos = sog('VOS', { tipo: 'azienda', ruoli: 'cliente', committente_predefinito_id: silvio.id });
   const pages = sog('Pages Italia', { tipo: 'azienda', ruoli: 'cliente,committente' });
   const genitore = sog('Anna Bianchi (genitore)', { ruoli: 'cliente,pagatore' });
-  const cons = ok('save', { table: 'Servizi', record: { nome: 'Consulenza', categoria: 'consulenza', modalita_prezzo: 'oraria', tariffa: 50, fatturabile_default: 'si', colore: '#0f766e' } });
-  const rip = ok('save', { table: 'Servizi', record: { nome: 'Ripetizioni', categoria: 'ripetizioni', modalita_prezzo: 'oraria', tariffa: 25, colore: '#b45309' } });
-  const giorn = ok('save', { table: 'Servizi', record: { nome: 'Giornata in azienda', categoria: 'consulenza', modalita_prezzo: 'giornaliera', tariffa: 280, arrotondamento_min: 0, colore: '#1d4ed8' } });
-  const promo = ok('save', { table: 'Servizi', record: { nome: 'Promozione mutualistica', categoria: 'promozione mutualistica', modalita_prezzo: 'nessuno', colore: '#7c3aed' } });
+  const cons = ok('save', { table: 'Servizi', record: { nome: 'Consulenza', codice: 'CONS01', categoria: 'consulenza', modalita_prezzo: 'oraria', tariffa: 50, trattamento_fiscale: FORF, colore: '#0f766e' } });
+  const rip = ok('save', { table: 'Servizi', record: { nome: 'Ripetizioni', codice: 'RIP01', categoria: 'ripetizioni', modalita_prezzo: 'oraria', tariffa: 25, trattamento_fiscale: NOFAT, colore: '#b45309' } });
+  const giorn = ok('save', { table: 'Servizi', record: { nome: 'Giornata in azienda', codice: 'GIO01', categoria: 'consulenza', modalita_prezzo: 'giornaliera', tariffa: 280, arrotondamento_min: 0, trattamento_fiscale: FORF, colore: '#1d4ed8' } });
+  const promo = ok('save', { table: 'Servizi', record: { nome: 'Promozione mutualistica', codice: 'PRO01', categoria: 'promozione mutualistica', modalita_prezzo: 'nessuno', colore: '#7c3aed' } });
   const today = env.run('todayRome_()');
   const d = (n) => env.run(`addDays_('${today}', ${n})`);
   const opp = ok('save', { table: 'Opportunita', record: { nome: 'Contratto Pages Italia', cliente_id: pages.id, servizio_id: promo.id, data_apertura: d(-20) } });
   const A = (rec) => ok('save', { table: 'Attivita', record: rec });
-  A({ data: today, ora_inizio: '09:00', ora_fine: '09:40', cliente_id: vos.id, servizio_id: cons.id, descrizione: 'Call riorganizzazione acquisti' });
-  A({ data: d(-1), durata_min: 95, cliente_id: vos.id, committente_id: silvio.id, servizio_id: cons.id, descrizione: 'Analisi fornitori' });
-  A({ data: d(-2), durata_min: 480, cliente_id: pages.id, servizio_id: giorn.id, descrizione: 'Giornata on site' });
-  A({ data: d(-3), durata_min: 60, cliente_id: genitore.id, servizio_id: rip.id, descrizione: 'Ripetizione matematica' });
-  A({ data: d(-4), durata_min: 50, cliente_id: pages.id, servizio_id: promo.id, opportunita_id: opp.id, descrizione: 'Incontro 1' });
-  const a5 = A({ data: d(-9), durata_min: 70, cliente_id: pages.id, servizio_id: promo.id, opportunita_id: opp.id, descrizione: 'Incontro 2' });
-  A({ data: d(-40), durata_min: 120, cliente_id: vos.id, servizio_id: cons.id, descrizione: 'Workshop (mese scorso)' });
+  A({ data: today, ora_inizio: '09:00', ora_fine: '09:40', cliente_id: vos.id, servizio_id: cons.id });
+  const a2 = A({ data: d(-1), durata_min: 95, cliente_id: vos.id, committente_id: silvio.id, servizio_id: cons.id });
+  A({ data: d(-2), durata_min: 480, cliente_id: pages.id, servizio_id: giorn.id });
+  A({ data: d(-3), durata_min: 60, cliente_id: genitore.id, servizio_id: rip.id });
+  A({ data: d(-4), durata_min: 50, cliente_id: pages.id, servizio_id: promo.id, opportunita_id: opp.id });
+  const a5 = A({ data: d(-9), durata_min: 70, cliente_id: pages.id, servizio_id: promo.id, opportunita_id: opp.id });
+  A({ data: d(-40), durata_min: 120, cliente_id: vos.id, servizio_id: cons.id });
+  A({ data: d(5), durata_min: 120, cliente_id: pages.id, servizio_id: cons.id }); // pianificata: compenso previsto
   const comps = ok('list', { table: 'Compensi' }).rows;
-  const c1 = comps.find((c) => c.descrizione && c.descrizione.startsWith('Analisi'));
+  const c1 = comps.find((c) => c.attivita_id === a2.id);
   ok('save', { table: 'Pagamenti', record: { compenso_id: c1.id, importo: 40, metodo: 'bonifico', data: d(-1) } });
   ok('save', { table: 'Documenti', record: { compenso_id: c1.id, numero: '12/2026', data: d(-1), importo: c1.importo_lordo } });
   ok('save', { table: 'Spese', record: { data: d(-9), descrizione: 'Trasferta Milano', categoria: 'trasferta', e_trasferta: 'si', costo_effettivo: 14.5, importo_addebitato: 95, attivita_id: a5.id } });

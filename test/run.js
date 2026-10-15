@@ -9,6 +9,7 @@ const path = require('path');
 const { createEnv } = require('../dev/gas-sim.js');
 
 let passed = 0, failed = 0;
+const FORF = 'Fattura - regime forfettario', RIT = 'Fattura con ritenuta d\'acconto', NOFAT = 'Nessuna fattura';
 const failures = [];
 function test(name, fn) {
   try { fn(); passed++; console.log('  ✓ ' + name); }
@@ -20,7 +21,7 @@ const near = (a, b, m) => assert.ok(Math.abs(a - b) < 0.005, (m || '') + ' attes
 function fresh() { const e = createEnv(); e.ok('setup'); return e; }
 const mk = {
   sog(e, nome, extra) { return e.ok('save', { table: 'Soggetti', record: Object.assign({ nome }, extra || {}) }); },
-  srv(e, nome, modalita, tariffa, extra) { return e.ok('save', { table: 'Servizi', record: Object.assign({ nome, modalita_prezzo: modalita, tariffa }, extra || {}) }); },
+  srv(e, nome, modalita, tariffa, extra) { return e.ok('save', { table: 'Servizi', record: Object.assign({ nome, modalita_prezzo: modalita, tariffa, trattamento_fiscale: modalita === 'nessuno' ? '' : FORF }, extra || {}) }); },
   att(e, rec, extra) { return e.ok('save', { table: 'Attivita', record: rec, ...(extra || {}) }); }
 };
 const saveAtt = (e, rec) => e.ok('save', { table: 'Attivita', record: rec });
@@ -105,7 +106,7 @@ section('Inizializzazione database');
     const r = f.ok('setup');
     assert.ok(r.log.some((x) => x.includes('campo_futuro')) && r.ok);
     const sh = f.spreadsheet().getSheetByName('Attivita');
-    assert.strictEqual(sh.getRange(1, 27).getValue(), 'campo_futuro');
+    assert.strictEqual(sh.getRange(1, sh.getLastColumn()).getValue(), 'campo_futuro'); assert.ok(sh.getLastColumn() > 26);
     assert.strictEqual(f.ok('list', { table: 'Soggetti' }).rows[0].nome, 'Prima');
   });
   test('database vuoto: dashboard e report a zero senza errori', () => {
@@ -123,7 +124,7 @@ section('Attività: creazione, modifica, tariffe, committente');
 {
   const e = fresh();
   const vos = mk.sog(e, 'VOS'), silvio = mk.sog(e, 'Silvio');
-  const oraria = mk.srv(e, 'Consulenza', 'oraria', 50, { fatturabile_default: 'si' });
+  const oraria = mk.srv(e, 'Consulenza', 'oraria', 50);
   const giorn = mk.srv(e, 'Giornata cliente', 'giornaliera', 200, { arrotondamento_min: 0 });
   const fisso = mk.srv(e, 'Uscita acque libere', 'fisso', 95);
   let a1;
@@ -263,7 +264,7 @@ section('Opportunità commerciali, spese e trasferte');
     assert.strictEqual(d.spese.length, 2);
   });
   test('compenso manuale inserito successivamente e collegato all\'opportunità', () => {
-    const c = e.ok('save', { table: 'Compensi', record: { opportunita_id: opp.id, importo_lordo: '1.250,00', data_maturazione: '2026-10-12', descrizione: 'Provvigione contratto', fatturabile: 'si', stato_documento: 'da_emettere' } });
+    const c = e.ok('save', { table: 'Compensi', record: { opportunita_id: opp.id, importo_lordo: '1.250,00', data_maturazione: '2026-10-12', descrizione: 'Provvigione contratto', trattamento_fiscale: FORF } });
     assert.strictEqual(c.importo_lordo, 1250); assert.strictEqual(c.committente_id, com.id, 'committente dall\'opportunità');
     const d = e.ok('get', { table: 'Opportunita', id: opp.id });
     assert.strictEqual(d.riepilogo.compenso_maturato, 1250); near(d.riepilogo.tariffa_eff, 1250 / (140 / 60));
@@ -287,11 +288,12 @@ section('Compensi, documenti, pagamenti e report fiscali');
 {
   const e = fresh();
   const cli = mk.sog(e, 'Cliente A'), pagatore = mk.sog(e, 'Genitore');
-  const srv = mk.srv(e, 'Ripetizioni', 'oraria', 40, { fatturabile_default: 'si', ritenuta_default: 'no' });
+  const srv = mk.srv(e, 'Ripetizioni', 'oraria', 40);
   const a = saveAtt(e, { data: '2026-10-10', durata_min: 300, cliente_id: cli.id, servizio_id: srv.id }); // 5h → 200 €
   const comp = e.ok('list', { table: 'Compensi' }).rows[0];
   test('compenso creato dall\'attività: 200 €, da emettere, ritenuta non applicata di default', () => {
     assert.strictEqual(comp.importo_lordo, 200); assert.strictEqual(comp.stato_documento, 'da_emettere'); assert.strictEqual(comp.ritenuta_applica, 'no');
+    assert.strictEqual(comp.trattamento_fiscale, FORF); assert.strictEqual(comp.stato_compenso, 'maturato'); assert.strictEqual(comp._v.stage, 'maturato');
     assert.strictEqual(comp._v.stato_incasso, 'da_incassare'); assert.strictEqual(comp._v.residuo, 200);
   });
   test('pagamento parziale e multiplo, saldo residuo automatico, pagatore diverso dal committente', () => {
@@ -318,12 +320,12 @@ section('Compensi, documenti, pagamenti e report fiscali');
   test('documento parziale poi completo → stato «emesso»', () => {
     e.ok('save', { table: 'Documenti', record: { compenso_id: comp.id, numero: '1/2026', data: '2026-10-13', importo: 100, tipo: 'fattura' } });
     let v = e.ok('get', { table: 'Compensi', id: comp.id });
-    assert.strictEqual(v._v.documentato, 100); assert.strictEqual(v._v.da_documentare, 100); assert.strictEqual(v.record.stato_documento, 'da_emettere');
+    assert.strictEqual(v._v.documentato, 100); assert.strictEqual(v._v.da_documentare, 100); assert.strictEqual(v.record.stato_documento, 'parziale'); assert.strictEqual(v._v.stage, 'incassato', 'già pagato per intero');
     const d2 = e.ok('save', { table: 'Documenti', record: { compenso_id: comp.id, numero: '2/2026', data: '2026-10-14', importo: 100 } });
     v = e.ok('get', { table: 'Compensi', id: comp.id });
     assert.strictEqual(v._v.documentato, 200); assert.strictEqual(v.record.stato_documento, 'emesso');
     e.ok('remove', { table: 'Documenti', id: d2.id });
-    assert.strictEqual(e.ok('get', { table: 'Compensi', id: comp.id }).record.stato_documento, 'da_emettere');
+    assert.strictEqual(e.ok('get', { table: 'Compensi', id: comp.id }).record.stato_documento, 'parziale');
   });
   test('pagamento oltre il compenso: salvato ma con avviso', () => {
     const p = e.ok('save', { table: 'Pagamenti', record: { compenso_id: comp.id, importo: 10, metodo: 'contanti', data: '2026-10-15' } });
@@ -334,15 +336,15 @@ section('Compensi, documenti, pagamenti e report fiscali');
   test('report: maturato / documentato / incassato distinti; accantonamento 25% lordo; ritenuta solo se scelta', () => {
     const b = saveAtt(e, { data: '2026-10-12', durata_min: 60, cliente_id: cli.id, servizio_id: srv.id }); // 40 €
     const cb = e.ok('list', { table: 'Compensi' }).rows.find(c => c.attivita_id === b.id);
-    e.ok('save', { table: 'Compensi', record: Object.assign({}, cb, { ritenuta_applica: 'si', aggiornato_il: cb.aggiornato_il }) });
+    e.ok('save', { table: 'Compensi', record: Object.assign({}, cb, { trattamento_fiscale: RIT, aggiornato_il: cb.aggiornato_il }) });
     const t = e.ok('report', { filters: { periodo: 'tutto' } }).totali;
     assert.strictEqual(t.compenso, 240); assert.strictEqual(t.documentato, 100); assert.strictEqual(t.incassato, 200); assert.strictEqual(t.residuo, 40);
-    assert.strictEqual(t.da_documentare, 140); assert.strictEqual(t.accantonamento, 60); assert.strictEqual(t.ritenuta_stimata, 8);
+    assert.strictEqual(t.da_documentare, 140); assert.strictEqual(t.accantonamento, 50, '25% solo sul forfettario (200 €); 0% con ritenuta'); assert.strictEqual(t.ritenuta_stimata, 8);
     assert.strictEqual(t.min_eff, 360); assert.strictEqual(t.perc_fatturabile, 100); near(t.tariffa_eff, 240 / 6);
     assert.strictEqual(t.incassi_periodo, 200);
   });
   test('compenso «previsto» non entra nel maturato né nel residuo', () => {
-    e.ok('save', { table: 'Compensi', record: { importo_lordo: 500, data_maturazione: '2026-10-20', stato_compenso: 'previsto', committente_id: cli.id } });
+    e.ok('save', { table: 'Compensi', record: { importo_lordo: 500, data_maturazione: '2026-10-20', stato_compenso: 'previsto', committente_id: cli.id, trattamento_fiscale: FORF } });
     const t = e.ok('report', { filters: { periodo: 'tutto' } }).totali;
     assert.strictEqual(t.compenso, 240); assert.strictEqual(t.compensi_previsti, 500);
   });
@@ -362,10 +364,106 @@ section('Compensi, documenti, pagamenti e report fiscali');
     assert.strictEqual(d.serie_mesi[5].min_eff, 360); assert.ok(d.recenti.length >= 2);
     assert.ok(d.report.per_cliente.length >= 1 && d.report.per_servizio.length >= 1);
   });
-  test('impostazioni: accantonamento modificabile e validato', () => {
-    e.ok('saveSettings', { values: { accantonamento_pct: '30' } });
-    assert.strictEqual(e.ok('report', { filters: { periodo: 'tutto' } }).totali.accantonamento, 72);
-    assert.strictEqual(lastErr(e, 'saveSettings', { values: { accantonamento_pct: '150' } }).code, 'VALIDAZIONE');
+  test('impostazioni: percentuali del trattamento fiscale modificabili e validate', () => {
+    const reg = JSON.parse(e.run('readSettings_()').regimi_fiscali);
+    reg[0].accantonamento_pct = 30;
+    e.ok('saveSettings', { values: { regimi_fiscali: JSON.stringify(reg) } });
+    assert.strictEqual(e.ok('report', { filters: { periodo: 'tutto' } }).totali.accantonamento, 60);
+    reg[0].accantonamento_pct = 150;
+    assert.strictEqual(lastErr(e, 'saveSettings', { values: { regimi_fiscali: JSON.stringify(reg) } }).code, 'VALIDAZIONE');
+  });
+  test('un trattamento fiscale in uso non si può eliminare né rinominare', () => {
+    const reg = JSON.parse(e.run('readSettings_()').regimi_fiscali);
+    const renamed = reg.map((r) => r.nome === FORF ? Object.assign({}, r, { nome: 'Forfettario nuovo' }) : r);
+    assert.ok(lastErr(e, 'saveSettings', { values: { regimi_fiscali: JSON.stringify(renamed) } }).message.includes('in uso'));
+    const added = reg.concat([{ nome: 'Estero', fattura: 'si', accantonamento_pct: 10, ritenuta_pct: null }]);
+    e.ok('saveSettings', { values: { regimi_fiscali: JSON.stringify(added) } });
+  });
+}
+
+// ------------------------------------------------------------------------------------
+section('Catalogo servizi, trattamento fiscale e serbatoi del compenso');
+{
+  const e = fresh();
+  const cli = mk.sog(e, 'Cliente');
+  const srvF = mk.srv(e, 'Consulenza', 'oraria', 50, { codice: 'CONS-01' });
+  const srvN = mk.srv(e, 'Ripetizione', 'oraria', 25, { codice: 'RIP-01', trattamento_fiscale: NOFAT });
+  const srvR = mk.srv(e, 'Docenza', 'oraria', 100, { codice: 'DOC-01', trattamento_fiscale: RIT });
+  test('servizio: codice univoco (maiuscole ignorate), trattamento fiscale obbligatorio se c\'è una tariffa e presente in elenco', () => {
+    assert.ok(lastErr(e, 'save', { table: 'Servizi', record: { nome: 'X', modalita_prezzo: 'oraria', tariffa: 1, codice: 'cons-01', trattamento_fiscale: FORF } }).message.includes('già usato'));
+    assert.ok(lastErr(e, 'save', { table: 'Servizi', record: { nome: 'X', modalita_prezzo: 'oraria', tariffa: 1, codice: 'A B' , trattamento_fiscale: FORF } }).message.includes('solo lettere'));
+    assert.ok(lastErr(e, 'save', { table: 'Servizi', record: { nome: 'X', modalita_prezzo: 'oraria', tariffa: 1 } }).message.includes('trattamento fiscale'));
+    assert.ok(lastErr(e, 'save', { table: 'Servizi', record: { nome: 'X', modalita_prezzo: 'oraria', tariffa: 1, trattamento_fiscale: 'Inventato' } }).message.includes('trattamento fiscale'));
+    e.ok('save', { table: 'Servizi', record: { nome: 'Riunione interna', modalita_prezzo: 'nessuno' } }); // senza compenso: nessun regime richiesto
+  });
+  test('il titolo dell\'attività è il nome del prodotto scelto a catalogo', () => {
+    const a = saveAtt(e, { data: '2026-10-10', durata_min: 60, cliente_id: cli.id, servizio_id: srvF.id });
+    assert.strictEqual(a.descrizione, 'Consulenza'); assert.strictEqual(a.trattamento_fiscale, FORF); assert.strictEqual(a.fatturabile, 'si');
+    assert.strictEqual(e.ok('list', { table: 'Compensi' }).rows[0].descrizione, 'Consulenza');
+  });
+  test('stato del compenso: maturato se la data è passata o oggi, previsto se futura; modificabile', () => {
+    e.state.now = Date.parse('2026-10-14T09:00:00Z');
+    const past = saveAtt(e, { data: '2026-10-13', durata_min: 60, servizio_id: srvF.id });
+    const fut = saveAtt(e, { data: '2026-10-20', durata_min: 60, servizio_id: srvF.id });
+    const cs = () => e.ok('list', { table: 'Compensi' }).rows;
+    assert.strictEqual(cs().find((c) => c.attivita_id === past.id)._v.stage, 'maturato');
+    const cf = cs().find((c) => c.attivita_id === fut.id);
+    assert.strictEqual(cf.stato_compenso, 'previsto'); assert.strictEqual(cf._v.stage, 'previsto'); assert.strictEqual(cf._v.stato_documento, '');
+    const upd = e.ok('save', { table: 'Attivita', record: { id: fut.id, aggiornato_il: fut.aggiornato_il, stato_compenso: 'maturato' } });
+    assert.strictEqual(cs().find((c) => c.attivita_id === fut.id).stato_compenso, 'maturato');
+    const d = e.ok('get', { table: 'Attivita', id: upd.id })._d; assert.strictEqual(d.stato_compenso, 'maturato');
+  });
+  test('serbatoi con fattura: maturato → documentato → incassato; da incassare = maturato + documentato', () => {
+    const a = saveAtt(e, { data: '2026-10-12', durata_min: 120, servizio_id: srvF.id }); // 100 €
+    const c = () => e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id);
+    assert.strictEqual(c()._v.stage, 'maturato'); assert.strictEqual(c()._v.stato_documento, 'da_emettere'); assert.strictEqual(c()._v.da_documentare, 100);
+    e.ok('save', { table: 'Documenti', record: { compenso_id: c().id, importo: 100, numero: '1', data: '2026-10-13' } });
+    assert.strictEqual(c()._v.stage, 'documentato'); assert.strictEqual(c()._v.stato_documento, 'emesso'); assert.strictEqual(c()._v.da_documentare, 0);
+    e.ok('save', { table: 'Pagamenti', record: { compenso_id: c().id, importo: 40, metodo: 'bonifico', data: '2026-10-14' } });
+    assert.strictEqual(c()._v.stage, 'documentato'); assert.strictEqual(c()._v.stato_incasso, 'parziale');
+    e.ok('save', { table: 'Pagamenti', record: { compenso_id: c().id, importo: 60, metodo: 'bonifico', data: '2026-10-14' } });
+    assert.strictEqual(c()._v.stage, 'incassato');
+  });
+  test('«Nessuna fattura»: niente documento, resta maturato finché non è pagato; nessun importo da documentare', () => {
+    const a = saveAtt(e, { data: '2026-10-12', durata_min: 60, servizio_id: srvN.id }); // 25 €
+    const c = () => e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id);
+    assert.strictEqual(a.fatturabile, 'no'); assert.strictEqual(c()._v.stato_documento, 'nessuna_fattura'); assert.strictEqual(c()._v.stage, 'maturato'); assert.strictEqual(c()._v.da_documentare, 0);
+    assert.strictEqual(c()._v.accantonamento, 0);
+    e.ok('save', { table: 'Pagamenti', record: { compenso_id: c().id, importo: 25, metodo: 'contanti', data: '2026-10-14' } });
+    assert.strictEqual(c()._v.stage, 'incassato');
+  });
+  test('accantonamento 25% solo con regime forfettario; ritenuta dal regime e modificabile; altrimenti 0', () => {
+    const a = saveAtt(e, { data: '2026-10-12', durata_min: 60, servizio_id: srvR.id }); // 100 € con ritenuta 20%
+    const v = e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id)._v;
+    assert.strictEqual(v.accantonamento, 0); assert.strictEqual(v.ritenuta, 20); assert.strictEqual(v.ritenuta_pct, 20);
+    const b = saveAtt(e, { data: '2026-10-12', durata_min: 60, servizio_id: srvF.id });
+    const vb = e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === b.id)._v;
+    assert.strictEqual(vb.accantonamento, 12.5); assert.strictEqual(vb.ritenuta, 0);
+    // override % sul compenso
+    const cb = e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id);
+    e.ok('save', { table: 'Compensi', record: Object.assign({}, cb, { ritenuta_pct: 15, accantonamento_pct: 10 }) });
+    const v2 = e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id)._v;
+    assert.strictEqual(v2.ritenuta, 15); assert.strictEqual(v2.accantonamento, 10);
+  });
+  test('trattamento fiscale modificabile sulla singola attività (e il compenso lo segue)', () => {
+    const a = saveAtt(e, { data: '2026-10-12', durata_min: 60, servizio_id: srvF.id, trattamento_fiscale: NOFAT });
+    assert.strictEqual(a.trattamento_fiscale, NOFAT);
+    const c = e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id);
+    assert.strictEqual(c.trattamento_fiscale, NOFAT); assert.strictEqual(c._v.stato_documento, 'nessuna_fattura');
+    const back = e.ok('save', { table: 'Attivita', record: { id: a.id, aggiornato_il: a.aggiornato_il, trattamento_fiscale: FORF } });
+    assert.strictEqual(e.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id)._v.stato_documento, 'da_emettere');
+  });
+  test('attività con tariffa ma senza trattamento fiscale: respinta con messaggio chiaro', () => {
+    const noReg = e.ok('save', { table: 'Servizi', record: { nome: 'Ibrido', modalita_prezzo: 'nessuno' } });
+    const err = lastErr(e, 'save', { table: 'Attivita', record: { data: '2026-10-12', durata_min: 60, servizio_id: noReg.id, tariffa_snap: 30, importo_manuale: true, importo_compenso: 30 } });
+    assert.ok(err.message.includes('trattamento fiscale'));
+  });
+  test('compenso manuale (da opportunità): trattamento obbligatorio, descrizione dal servizio', () => {
+    const opp = e.ok('save', { table: 'Opportunita', record: { nome: 'Contratto X', cliente_id: cli.id, servizio_id: srvF.id } });
+    assert.ok(lastErr(e, 'save', { table: 'Compensi', record: { opportunita_id: opp.id, importo_lordo: 500 } }).message.includes('trattamento fiscale'));
+    const c = e.ok('save', { table: 'Compensi', record: { opportunita_id: opp.id, importo_lordo: 500, trattamento_fiscale: FORF, stato_compenso: 'maturato' } });
+    assert.strictEqual(c.descrizione, 'Consulenza'); assert.strictEqual(c.stato_documento, 'da_emettere');
+    assert.strictEqual(e.ok('get', { table: 'Opportunita', id: opp.id }).record.categoria, 'consulenza' === srvF.categoria ? 'consulenza' : srvF.categoria || '');
   });
 }
 
@@ -461,8 +559,8 @@ section('Importazione CSV');
     assert.strictEqual(r2.esito, 'annullata'); assert.strictEqual(e.run(`readTable_('Soggetti').length`), 5);
   });
   test('servizi con tariffe', () => {
-    const r = e.ok('importCommit', { table: 'Servizi', csv: 'nome;modalita_prezzo;tariffa;categoria\r\nConsulenza;oraria;50,5;consulenza\r\nGiornata;giornaliera;200;consulenza\r\nRotto;boh;1;x\r\n', filename: 's.csv' });
-    assert.strictEqual(r.inserite, 2); assert.strictEqual(r.conteggi.errori, 1);
+    const r = e.ok('importCommit', { table: 'Servizi', csv: 'nome;codice;modalita_prezzo;tariffa;categoria;trattamento_fiscale\r\nConsulenza;C1;oraria;50,5;consulenza;' + FORF + '\r\nGiornata;C2;giornaliera;200;consulenza;' + NOFAT + '\r\nRotto;C3;boh;1;x;' + FORF + '\r\nSenza regime;C4;oraria;10;x;\r\nCodice doppio;c1;oraria;10;x;' + FORF + '\r\n', filename: 's.csv' });
+    assert.strictEqual(r.inserite, 2); assert.strictEqual(r.conteggi.errori, 3);
     const s = e.ok('list', { table: 'Servizi' }).rows.find(x => x.nome === 'Consulenza'); assert.strictEqual(s.tariffa, 50.5); assert.strictEqual(s.arrotondamento_min, 15);
   });
   test('attività: riferimenti per nome, calcolo compenso, righe non valide, duplicate', () => {

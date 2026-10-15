@@ -16,12 +16,12 @@ var IMPORT_SPECS = {
   },
   Servizi: {
     label: 'Servizi e tariffe', dedup: 'ID, oppure nome uguale',
-    cols: [['nome', true, '', 'Consulenza'], ['categoria', false, '', 'consulenza'], ['descrizione', false, '', ''],
+    cols: [['nome', true, '', 'Consulenza'], ['codice', false, 'Codice alfanumerico univoco', 'CONS01'], ['categoria', false, '', 'consulenza'], ['descrizione', false, '', ''],
       ['modalita_prezzo', true, 'oraria | giornaliera | fisso | nessuno', 'oraria'], ['tariffa', false, 'Numero (es. 50 oppure 50,5)', ''],
       ['durata_giornata_min', false, 'Minuti (default da Impostazioni)', ''], ['arrotondamento_min', false, 'Minuti; 0 = nessuno (default 15 per le tariffe orarie)', ''],
-      ['fatturabile_default', false, 'si | no | da_verificare', 'da_verificare'], ['trattamento_fiscale', false, 'Testo libero (scelto da te)', ''],
-      ['accantonamento_pct', false, '% opzionale, sostituisce il predefinito', ''], ['ritenuta_default', false, 'si | no', 'no'], ['ritenuta_pct', false, '% opzionale', ''],
-      ['committente_predefinito', false, 'Nome di un soggetto esistente', ''], ['attivo', false, 'si | no', 'si'], ['id', false, '', '']]
+      ['trattamento_fiscale', false, 'Obbligatorio se c\'è una tariffa: un nome dell\'elenco in Impostazioni (es. «Nessuna fattura»)', ''],
+      ['accantonamento_pct', false, '% opzionale, sostituisce quella del trattamento fiscale', ''], ['ritenuta_pct', false, '% opzionale, sostituisce quella del trattamento fiscale', ''],
+      ['attivo', false, 'si | no', 'si'], ['id', false, '', '']]
   },
   Attivita: {
     label: 'Attività', dedup: 'ID, oppure stessa data + ora inizio + durata + cliente + servizio + descrizione',
@@ -31,7 +31,7 @@ var IMPORT_SPECS = {
       ['servizio', false, 'Nome di un servizio già presente (oppure servizio_id)', ''], ['descrizione', false, '', 'Riunione'], ['note', false, '', ''],
       ['opportunita', false, 'Nome di un\'opportunità esistente (oppure opportunita_id)', ''], ['quantita', false, 'Giornate/unità per tariffe giornaliere', ''],
       ['importo_compenso', false, 'Se compilato è trattato come importo manuale; se vuoto si calcola dalla tariffa del servizio', ''],
-      ['fatturabile', false, 'si | no | da_verificare', ''], ['id', false, '', '']]
+      ['trattamento_fiscale', false, 'Se vuoto, quello del servizio', ''], ['id', false, '', '']]
   },
   Pagamenti: {
     label: 'Pagamenti', dedup: 'ID, oppure stesso compenso + data + importo + metodo',
@@ -176,7 +176,7 @@ function importCsv_(table, csvText, filename, commit, strict) {
   var ctx = { settings: settings, exists: exists_ };
   var results = [];
   var plan = { Soggetti: [], Servizi: [], Attivita: [], Compensi: [], Pagamenti: [], Spese: [] };
-  var gen = idGen_(table), genC = idGen_('Compensi');
+  var gen = idGen_(table), genC = idGen_('Compensi'), batchCodes = {};
   var idsDb = idMap_(table);
   var batchKeys = {}, batchIds = {};
 
@@ -210,7 +210,7 @@ function importCsv_(table, csvText, filename, commit, strict) {
 
   objs.forEach(function (o, i) {
     try {
-      var out = convertRow_(table, o, { ctx: ctx, gen: gen, genC: genC, idxSog: idxSog, idxSrv: idxSrv, idxOpp: idxOpp, idsDb: idsDb });
+      var out = convertRow_(table, o, { ctx: ctx, batchCodes: batchCodes, gen: gen, genC: genC, idxSog: idxSog, idxSrv: idxSrv, idxOpp: idxOpp, idsDb: idsDb });
       if (out.error) return push(i, 'errore', out.error, out.summary);
       var key = out.key;
       if (out.rec.id && idsDb[out.rec.id]) return push(i, 'duplicata', 'ID già presente nel database: riga saltata (nessun aggiornamento)', out.summary);
@@ -295,10 +295,10 @@ function convertRow_(table, o, env) {
     return { rec: stamp(rec), key: 'n:' + lower_(o.nome), summary: o.nome };
   }
   if (table === 'Servizi') {
-    var cp2 = resolveRef_({ committente_predefinito: o.committente_predefinito, committente_predefinito_id: o.committente_predefinito_id }, 'committente_predefinito', 'Soggetti', env.idxSog, 'Committente predefinito');
-    var m = servizioDefaults_(Object.assign({}, o, { committente_predefinito_id: cp2.id || '' }), ctx);
+    var m = servizioDefaults_(Object.assign({}, o), ctx);
+    var chk = servizioChecks_(m, ctx, env.batchCodes);
     res = normalizeRecord_('Servizi', m, ctx, {});
-    if (cp2.err) res.errors.push(cp2.err);
+    res.errors = chk.concat(res.errors);
     if (res.errors.length) return { error: res.errors.join(' · '), summary: o.nome };
     rec = res.rec; rec.id = o.id || env.gen();
     return { rec: stamp(rec), key: 'n:' + lower_(rec.nome), summary: rec.nome + ' (' + rec.modalita_prezzo + ')' };
@@ -311,7 +311,7 @@ function convertRow_(table, o, env) {
     var e1 = pickErr_([cl, co, sv, op]);
     if (e1) return { error: e1, summary: o.data + ' ' + (o.descrizione || '') };
     var input = { data: o.data, ora_inizio: o.ora_inizio, ora_fine: o.ora_fine, durata_min: o.durata_min, cliente_id: cl.id, committente_id: co.id,
-      servizio_id: sv.id, opportunita_id: op.id, descrizione: o.descrizione, note: o.note, quantita: o.quantita, fatturabile: o.fatturabile, origine: 'importazione' };
+      servizio_id: sv.id, opportunita_id: op.id, descrizione: o.descrizione, note: o.note, quantita: o.quantita, trattamento_fiscale: o.trattamento_fiscale, origine: 'importazione' };
     if (o.importo_compenso) { input.importo_compenso = o.importo_compenso; input.importo_manuale = true; }
     // la durata deve poter derivare dagli orari
     var p;
@@ -320,7 +320,7 @@ function convertRow_(table, o, env) {
     var srv = rec.servizio_id ? findById_('Servizi', rec.servizio_id) : null;
     var extra = {};
     if (p.importo !== null) {
-      var c = newCompensoRecord_(rec, p.importo, srv, ctx);
+      var c = newCompensoRecord_(rec, p.importo, srv, ctx, p.statoCompenso);
       c.id = env.genC(); stamp(c);
       extra.Compensi = [c];
     }

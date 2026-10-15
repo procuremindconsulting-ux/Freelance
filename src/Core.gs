@@ -256,6 +256,7 @@ function buildCtx_(data, settings) {
     allDocsByC: groupBy_(data.documenti, 'compenso_id'),
     payByC: groupBy_(data.pagamenti, 'compenso_id')
   };
+  ctx.regimi = parseRegimi_(ctx.settings);
   ctx.defAccPct = isBlank_(ctx.settings.accantonamento_pct) ? 25 : num_(ctx.settings.accantonamento_pct);
   ctx.defRitPct = isBlank_(ctx.settings.ritenuta_pct) ? 20 : num_(ctx.settings.ritenuta_pct);
   return ctx;
@@ -263,7 +264,38 @@ function buildCtx_(data, settings) {
 
 function sumField_(arr, f) { return round2_((arr || []).reduce(function (a, x) { return a + num_(x[f]); }, 0)); }
 
-/** Vista calcolata di un compenso. */
+/** Elenco dei trattamenti fiscali dalle impostazioni: [{nome, fattura:'si'|'no', accantonamento_pct, ritenuta_pct|null}] */
+function parseRegimi_(settings) {
+  var out = [];
+  try {
+    var a = JSON.parse((settings && settings.regimi_fiscali) || '[]');
+    (Array.isArray(a) ? a : []).forEach(function (r) {
+      if (!r || !String(r.nome || '').trim()) return;
+      out.push({
+        nome: String(r.nome).trim(), fattura: r.fattura === 'no' ? 'no' : 'si',
+        accantonamento_pct: isBlank_(r.accantonamento_pct) ? 0 : num_(r.accantonamento_pct),
+        ritenuta_pct: (r.ritenuta_pct === null || r.ritenuta_pct === undefined || r.ritenuta_pct === '') ? null : num_(r.ritenuta_pct)
+      });
+    });
+  } catch (e) { /* elenco non valido: nessun regime */ }
+  return out;
+}
+
+function regimeByName_(ctx, name) {
+  var n = lower_(name);
+  if (!n) return null;
+  for (var i = 0; i < ctx.regimi.length; i++) if (lower_(ctx.regimi[i].nome) === n) return ctx.regimi[i];
+  return null;
+}
+
+/**
+ * Vista calcolata di un compenso.
+ * stage (serbatoio): previsto → maturato → documentato → incassato.
+ *  - previsto: prestazione solo pianificata;
+ *  - maturato: prestazione svolta, non ancora fatturata (o senza fattura) e non incassata;
+ *  - documentato: fattura emessa per l'intero importo, non ancora incassata;
+ *  - incassato: pagato per intero.
+ */
 function compensoView_(c, ctx) {
   var imp = num_(c.importo_lordo);
   var inc = sumField_(ctx.payByC[c.id], 'importo');
@@ -271,26 +303,37 @@ function compensoView_(c, ctx) {
   var att = ctx.attById[c.attivita_id];
   var oppId = c.opportunita_id || (att && att.opportunita_id) || '';
   var opp = ctx.oppById[oppId];
-  var accPct = isBlank_(c.accantonamento_pct) ? ctx.defAccPct : num_(c.accantonamento_pct);
-  var ritPct = isBlank_(c.ritenuta_pct) ? ctx.defRitPct : num_(c.ritenuta_pct);
+  var reg = regimeByName_(ctx, c.trattamento_fiscale);
+  var fattura = reg ? reg.fattura === 'si' : true; // regime sconosciuto (dati vecchi): si assume la fattura
+  var accPct = !isBlank_(c.accantonamento_pct) ? num_(c.accantonamento_pct) : (reg ? reg.accantonamento_pct : ctx.defAccPct);
+  var ritPct = !isBlank_(c.ritenuta_pct) ? num_(c.ritenuta_pct) : (reg && reg.ritenuta_pct !== null ? reg.ritenuta_pct : null);
   var pays = ctx.payByC[c.id] || [];
   var last = pays.slice().sort(function (a, b) { return a.data < b.data ? 1 : -1; })[0];
+  var maturato = c.stato_compenso === 'maturato';
+  var paid = (imp <= 0 || inc + 0.004 >= imp);
+  var docOk = imp > 0 && doc + 0.004 >= imp;
+  var statoDoc = !maturato ? '' : (!fattura ? 'nessuna_fattura' : (docOk ? 'emesso' : (doc > 0 ? 'parziale' : 'da_emettere')));
   return {
     id: c.id,
     importo: imp,
     incassato: inc,
     residuo: round2_(Math.max(0, imp - inc)),
     eccedenza: round2_(Math.max(0, inc - imp)),
-    stato_incasso: (imp <= 0 || inc + 0.004 >= imp) ? 'incassato' : (inc > 0 ? 'parziale' : 'da_incassare'),
+    stato_incasso: paid ? 'incassato' : (inc > 0 ? 'parziale' : 'da_incassare'),
     documentato: doc,
-    da_documentare: c.fatturabile === 'si' ? round2_(Math.max(0, imp - doc)) : 0,
-    stato_documento: c.stato_documento || '',
+    da_documentare: (maturato && fattura) ? round2_(Math.max(0, imp - doc)) : 0,
+    stato_documento: statoDoc,
+    stage: !maturato ? 'previsto' : (paid ? 'incassato' : (fattura && docOk ? 'documentato' : 'maturato')),
+    fattura: fattura ? 'si' : 'no',
+    regime: reg ? reg.nome : (c.trattamento_fiscale || ''),
     cliente_id: att ? att.cliente_id : (opp ? opp.cliente_id : ''),
     servizio_id: att ? att.servizio_id : (opp ? opp.servizio_id : ''),
     opportunita_id: oppId,
-    maturato: c.stato_compenso === 'maturato',
+    maturato: maturato,
+    accantonamento_pct: accPct,
     accantonamento: round2_(imp * accPct / 100),
-    ritenuta: c.ritenuta_applica === 'si' ? round2_(imp * ritPct / 100) : 0,
+    ritenuta_pct: ritPct,
+    ritenuta: ritPct !== null ? round2_(imp * ritPct / 100) : 0,
     ultimo_metodo: last ? last.metodo : '',
     ultimo_incasso: last ? last.data : ''
   };
@@ -299,10 +342,10 @@ function compensoView_(c, ctx) {
 /** Stato derivato mostrato nella scheda attività. */
 function attivitaDerived_(a, compByAtt, ctx) {
   var c = compByAtt[a.id];
-  if (!c) return { compenso_id: '', importo: null, stato_documento: '', stato_incasso: '', incassato: 0, residuo: 0, documentato: 0, metodo: '', data_incasso: '' };
+  if (!c) return { compenso_id: '', importo: null, stato_compenso: '', stage: '', stato_documento: '', stato_incasso: '', incassato: 0, residuo: 0, documentato: 0, metodo: '', data_incasso: '' };
   var v = compensoView_(c, ctx);
   return {
-    compenso_id: c.id, importo: v.importo, stato_documento: v.stato_documento, stato_incasso: v.stato_incasso,
+    compenso_id: c.id, importo: v.importo, stato_compenso: c.stato_compenso, stage: v.stage, stato_documento: v.stato_documento, stato_incasso: v.stato_incasso,
     incassato: v.incassato, residuo: v.residuo, documentato: v.documentato, metodo: v.ultimo_metodo, data_incasso: v.ultimo_incasso
   };
 }

@@ -35,6 +35,7 @@ var TABLES = {
     prefix: 'SRV', label: 'Servizi',
     cols: [C_('id', 'text', { sys: true }),
       C_('nome', 'text', { req: true }),
+      C_('codice', 'text'), // codice alfanumerico del prodotto a catalogo (univoco)
       C_('categoria', 'text'), C_('descrizione', 'text'), C_('colore', 'text'), C_('icona', 'text'),
       C_('modalita_prezzo', 'enum', { req: true, en: ['oraria', 'giornaliera', 'fisso', 'nessuno'], def: 'oraria' }),
       C_('tariffa', 'num', { fmt: 'money', min: 0 }),
@@ -83,7 +84,8 @@ var TABLES = {
       C_('quantita', 'num', { min: 0 }),
       C_('importo_compenso', 'num', { fmt: 'money', min: 0 }),
       C_('compenso_tipo', 'enum', { en: ['calcolato', 'manuale', 'nessuno'], def: 'nessuno' }),
-      C_('fatturabile', 'enum', { en: SI_NO_VERIFICA, def: 'da_verificare' }),
+      C_('fatturabile', 'enum', { en: SI_NO_VERIFICA, def: 'da_verificare' }), // derivato dal trattamento fiscale
+      C_('trattamento_fiscale', 'text'),
       C_('timer_id', 'text')].concat(SYS_COLS())
   },
   Compensi: {
@@ -97,7 +99,7 @@ var TABLES = {
       C_('importo_lordo', 'num', { req: true, fmt: 'money', min: 0 }),
       C_('stato_compenso', 'enum', { req: true, en: ['previsto', 'maturato'], def: 'maturato' }),
       C_('fatturabile', 'enum', { en: SI_NO_VERIFICA, def: 'da_verificare' }),
-      C_('stato_documento', 'enum', { enS: 'stati_documento', def: 'da_verificare' }),
+      C_('stato_documento', 'text'), // derivato dai documenti emessi e dal trattamento fiscale
       C_('trattamento_fiscale', 'text'), C_('note_fiscali', 'text'),
       C_('accantonamento_pct', 'num', { min: 0 }),
       C_('ritenuta_applica', 'enum', { en: SI_NO, def: 'no' }),
@@ -183,8 +185,11 @@ var DEFAULT_SETTINGS = [
   ['metodi_pagamento', 'contanti,bonifico,PayPal,Satispay,altro', 'Metodi di pagamento (separati da virgola)', 'list'],
   ['categorie_servizio', 'consulenza,ripetizioni,apnea / acque libere,promozione mutualistica,promozione oro,riunioni,amministrazione,formazione,trasferta,altro', 'Categorie di servizio (separate da virgola)', 'list'],
   ['categorie_spesa', 'trasferta,carburante,pedaggio,treno / mezzi,vitto e alloggio,materiali,altro', 'Categorie di spesa (separate da virgola)', 'list'],
-  ['stati_documento', 'da_verificare,da_emettere,emesso,non_dovuto,altro', 'Stati del documento (separati da virgola)', 'list'],
-  ['trattamenti_fiscali', '', 'Elenco facoltativo di trattamenti fiscali suggeriti (separati da virgola). Nessun valore predefinito: lo scegli tu', 'listopt']
+  ['regimi_fiscali', JSON.stringify([
+    { nome: 'Fattura - regime forfettario', fattura: 'si', accantonamento_pct: 25, ritenuta_pct: null },
+    { nome: 'Fattura con ritenuta d\'acconto', fattura: 'si', accantonamento_pct: 0, ritenuta_pct: 20 },
+    { nome: 'Nessuna fattura', fattura: 'no', accantonamento_pct: 0, ritenuta_pct: null }]),
+    'Trattamenti fiscali: se prevedono fattura, accantonamento % e ritenuta % (modificabili dalle Impostazioni)', 'regimi']
 ];
 
 function tableDef_(t) {

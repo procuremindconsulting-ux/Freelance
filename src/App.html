@@ -57,13 +57,14 @@ const L = {
   modalita: { oraria: 'Oraria', giornaliera: 'Giornaliera', fisso: 'Importo fisso', nessuno: 'Senza compenso diretto' },
   fatt: { si: 'Fatturabile', no: 'Non fatturabile', da_verificare: 'Da verificare' },
   incasso: { da_incassare: 'Da incassare', parziale: 'Incasso parziale', incassato: 'Incassato' },
-  doc: { da_verificare: 'Documento da verificare', da_emettere: 'Documento da emettere', emesso: 'Documento emesso', non_dovuto: 'Documento non dovuto', altro: 'Documento: altro' },
+  doc: { da_emettere: 'Fattura da emettere', parziale: 'Fattura parziale', emesso: 'Fattura emessa', nessuna_fattura: 'Nessuna fattura' },
+  stage: { previsto: 'Previsto', maturato: 'Maturato', documentato: 'Documentato', incassato: 'Incassato' },
   oppStato: { aperta: 'Aperta', vinta: 'Vinta', persa: 'Persa', sospesa: 'Sospesa' },
   riconosc: { non_addebitata: 'Non addebitata', da_richiedere: 'Da richiedere', richiesta: 'Richiesta', riconosciuta: 'Riconosciuta', parziale: 'Parziale', non_riconosciuta: 'Non riconosciuta' },
   periodo: { oggi: 'Oggi', settimana: 'Questa settimana', mese: 'Questo mese', anno: 'Quest\'anno', tutto: 'Tutto', custom: 'Intervallo…' }
 };
 const lab = (map, k) => map[k] || (k ? String(k).replace(/_/g, ' ') : '');
-const badgeCls = { incassato: 'ok', parziale: 'info', da_incassare: 'warn', emesso: 'ok', da_emettere: 'warn', da_verificare: 'warn', non_dovuto: '', altro: '', vinta: 'ok', persa: 'bad', aperta: 'info', sospesa: '' };
+const badgeCls = { incassato: 'ok', parziale: 'info', da_incassare: 'warn', emesso: 'ok', da_emettere: 'warn', nessuna_fattura: '', vinta: 'ok', persa: 'bad', aperta: 'info', sospesa: '', previsto: 'info', maturato: 'warn', documentato: 'info' };
 
 // ---------- chiamate al server ----------
 function api(method, payload) {
@@ -162,6 +163,101 @@ function readForm(root) {
   });
   return out;
 }
+
+// ---------- campo con ricerca (combo): si scrive e l'elenco si filtra ----------
+const COMBO = {}; let comboSeq = 0;
+const normTxt = (s) => String(s === null || s === undefined ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** options: [[valore, etichetta], ...]; la prima voce con valore '' è «nessuno / tutti». o.create(testo) → Promise([valore, etichetta]) per creare al volo. */
+function fCombo(name, label, options, val, o) {
+  o = o || {};
+  const id = 'cb' + (++comboSeq);
+  COMBO[id] = { options, create: o.create || null, createLabel: o.createLabel || 'Crea' };
+  const cur = options.find((x) => String(x[0]) === String(val === undefined || val === null ? '' : val));
+  const txt = cur && cur[0] !== '' ? cur[1] : '';
+  return '<div class="fld combo ' + (o.cls || '') + '" data-cid="' + id + '"><span>' + esc(label) + (o.req ? ' *' : '') + '</span>' +
+    '<input type="text" class="combo-in" autocomplete="off" role="combobox" aria-expanded="false" placeholder="' + esc(o.ph || 'Scrivi per cercare…') + '" value="' + esc(txt) + '">' +
+    '<input type="hidden" name="' + esc(name) + '" value="' + esc(val === undefined || val === null ? '' : val) + '"' + (o.dataF ? ' data-f="' + esc(o.dataF) + '"' : '') + '>' +
+    '<div class="combo-list" role="listbox" hidden></div>' + (o.hint ? '<span class="hint">' + esc(o.hint) + '</span>' : '') + '</div>';
+}
+function comboSet(hidden, value) {
+  const w = hidden.closest('.combo'); const c = COMBO[w.dataset.cid];
+  let hit = c.options.find((x) => String(x[0]) === String(value || ''));
+  if (!hit && value) { const lbl = S.sog[value] ? S.sog[value].nome : S.srv[value] ? S.srv[value].nome : S.opp[value] ? S.opp[value].nome : null; if (lbl) { hit = [value, lbl]; c.options.push(hit); } }
+  hidden.value = value || ''; $('.combo-in', w).value = hit && hit[0] !== '' ? hit[1] : '';
+}
+function comboPick(w, value) {
+  const hidden = $('input[type=hidden]', w), old = hidden.value;
+  comboSet(hidden, value); closeCombo(w);
+  if (old !== hidden.value) hidden.dispatchEvent(new Event('change', { bubbles: true }));
+}
+function closeCombo(w) { const l = $('.combo-list', w); if (l) l.hidden = true; const i = $('.combo-in', w); if (i) i.setAttribute('aria-expanded', 'false'); }
+function openCombo(w, filter) {
+  const c = COMBO[w.dataset.cid], list = $('.combo-list', w), f = normTxt(filter);
+  const items = []; let shown = 0, exact = false;
+  c.options.forEach((x) => {
+    if (x[0] === '') { items.push(x); return; }
+    if (normTxt(x[1]) === f) exact = true;
+    if (!f || normTxt(x[1]).indexOf(f) >= 0) { if (shown++ < 60) items.push(x); }
+  });
+  let html = items.map((x, i) => '<div class="combo-item' + (x[0] === '' ? ' none' : '') + '" role="option" data-v="' + esc(x[0]) + '">' + esc(x[1]) + '</div>').join('');
+  if (c.create && String(filter || '').trim() && !exact) html += '<div class="combo-item create" role="option" data-create="1">➕ ' + esc(c.createLabel) + ' «' + esc(String(filter).trim()) + '»</div>';
+  if (shown === 0 && !(c.create && String(filter || '').trim() && !exact)) html += '<div class="combo-empty">Nessun risultato</div>';
+  list.innerHTML = html; list.hidden = false; $('.combo-in', w).setAttribute('aria-expanded', 'true');
+  const act = $$('.combo-item', list).find((x) => !x.classList.contains('none')); if (act && f) act.classList.add('act');
+}
+document.addEventListener('focusin', (e) => { const i = e.target.closest && e.target.closest('.combo-in'); if (i) { const w = i.closest('.combo'); i.select(); openCombo(w, ''); } });
+document.addEventListener('input', (e) => { const i = e.target.closest && e.target.closest('.combo-in'); if (i) openCombo(i.closest('.combo'), i.value); });
+document.addEventListener('mousedown', (e) => {
+  const it = e.target.closest && e.target.closest('.combo-item');
+  if (!it) { $$('.combo').forEach((w) => { if (!w.contains(e.target)) closeCombo(w); }); return; }
+  e.preventDefault();
+  const w = it.closest('.combo'), c = COMBO[w.dataset.cid];
+  if (it.dataset.create) {
+    const text = $('.combo-in', w).value.trim();
+    Promise.resolve(c.create(text)).then((r) => { if (r) { if (!c.options.some((x) => x[0] === r[0])) c.options.push(r); comboPick(w, r[0]); } }).catch(() => {});
+    return;
+  }
+  comboPick(w, it.dataset.v);
+});
+document.addEventListener('keydown', (e) => {
+  const i = e.target.closest && e.target.closest('.combo-in'); if (!i) return;
+  const w = i.closest('.combo'), list = $('.combo-list', w);
+  const items = $$('.combo-item', list), cur = items.findIndex((x) => x.classList.contains('act'));
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault(); if (list.hidden) openCombo(w, i.value);
+    const its = $$('.combo-item', list); if (!its.length) return;
+    let n = cur + (e.key === 'ArrowDown' ? 1 : -1); n = Math.max(0, Math.min(its.length - 1, n));
+    its.forEach((x) => x.classList.remove('act')); its[n].classList.add('act'); its[n].scrollIntoView({ block: 'nearest' });
+  } else if (e.key === 'Enter') {
+    const a = items[cur >= 0 ? cur : items.findIndex((x) => !x.classList.contains('none'))];
+    if (a && !list.hidden) { e.preventDefault(); a.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); }
+  } else if (e.key === 'Escape') { closeCombo(w); }
+});
+document.addEventListener('focusout', (e) => {
+  const i = e.target.closest && e.target.closest('.combo-in'); if (!i) return;
+  const w = i.closest('.combo');
+  setTimeout(() => {
+    if (!document.body.contains(w)) return;
+    const hidden = $('input[type=hidden]', w);
+    if (i.value.trim() === '' && hidden.value !== '') { comboPick(w, ''); return; }
+    comboSet(hidden, hidden.value); closeCombo(w); // testo non scelto dall'elenco: torna alla scelta precedente
+  }, 150);
+});
+
+/** Trattamenti fiscali dalle Impostazioni: [{nome, fattura, accantonamento_pct, ritenuta_pct}] */
+function regimi() { try { return JSON.parse((S.boot.settings || {}).regimi_fiscali || '[]'); } catch (e) { return []; } }
+const regimeOf = (nome) => regimi().find((r) => r.nome === nome) || null;
+function optRegimi(empty) { return [['', empty || 'Scegli…']].concat(regimi().map((r) => [r.nome, r.nome])); }
+const regimeDesc = (r) => r ? (r.fattura === 'si' ? 'con fattura' : 'senza fattura') + ' · accantonamento ' + num1.format(r.accantonamento_pct) + '%' + (r.ritenuta_pct !== null && r.ritenuta_pct !== undefined ? ' · ritenuta ' + num1.format(r.ritenuta_pct) + '%' : '') : '';
+/** Crea un soggetto al volo dal testo scritto nel campo (apre la scheda con il nome già inserito). */
+function createSoggettoFrom(text) { return new Promise((res) => openSoggetto(null, (saved) => res([saved.id, saved.nome]), { nome: text })); }
+/** Aggiunge una categoria di servizio all'elenco delle Impostazioni. */
+async function createCategoria(text) {
+  const list = setList('categorie_servizio');
+  if (!list.some((x) => x.toLowerCase() === text.toLowerCase())) { const st = await call('saveSettings', { values: { categorie_servizio: list.concat([text]).join(',') } }); S.boot.settings = st; toast('Categoria «' + text + '» aggiunta', 'ok'); }
+  return [text, text];
+}
+const optCategorie = () => [['', 'Nessuna']].concat(setList('categorie_servizio').map((x) => [x, x]));
 
 // ---------- anagrafiche in memoria (riferimenti) ----------
 function setRefs(b) {

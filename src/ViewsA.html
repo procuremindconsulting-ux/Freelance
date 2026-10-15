@@ -22,10 +22,10 @@ function filterBar(f, o) {
   let h = '<div class="filters" data-fbar>';
   if (o.periodo !== false) h += fSelect('periodo', 'Periodo', Object.keys(L.periodo).map((k) => [k, L.periodo[k]]), f.periodo).replace('<select', '<select data-f="periodo"');
   if (f.periodo === 'custom') h += fInput('from', 'Dal', f.from, { type: 'date' }).replace('<input', '<input data-f="from"') + fInput('to', 'Al', f.to, { type: 'date' }).replace('<input', '<input data-f="to"');
-  if (o.cliente) h += fSelect('cliente_id', 'Cliente', optSog(f.cliente_id, 'Tutti'), f.cliente_id).replace('<select', '<select data-f="cliente_id"');
-  if (o.committente) h += fSelect('committente_id', 'Committente', optSog(f.committente_id, 'Tutti'), f.committente_id).replace('<select', '<select data-f="committente_id"');
-  if (o.servizio) h += fSelect('servizio_id', 'Servizio', optSrv(f.servizio_id, 'Tutti'), f.servizio_id).replace('<select', '<select data-f="servizio_id"');
-  if (o.opp) h += fSelect('opportunita_id', 'Opportunità', (S.boot.opportunita || []).map((x) => [x.id, x.nome]).reduce((a, x) => a.concat([x]), [['', 'Tutte']]), f.opportunita_id).replace('<select', '<select data-f="opportunita_id"');
+  if (o.cliente) h += fCombo('cliente_id', 'Cliente', optSog(f.cliente_id, 'Tutti'), f.cliente_id, { dataF: 'cliente_id', ph: 'Tutti' });
+  if (o.committente) h += fCombo('committente_id', 'Committente', optSog(f.committente_id, 'Tutti'), f.committente_id, { dataF: 'committente_id', ph: 'Tutti' });
+  if (o.servizio) h += fCombo('servizio_id', 'Servizio', optSrv(f.servizio_id, 'Tutti'), f.servizio_id, { dataF: 'servizio_id', ph: 'Tutti' });
+  if (o.opp) h += fCombo('opportunita_id', 'Opportunità', (S.boot.opportunita || []).map((x) => [x.id, x.nome]).reduce((a, x) => a.concat([x]), [['', 'Tutte']]), f.opportunita_id, { dataF: 'opportunita_id', ph: 'Tutte' });
   (o.extra || []).forEach((x) => { h += fSelect(x.k, x.l, x.opts, f[x.k]).replace('<select', '<select data-f="' + x.k + '"'); });
   if (o.q) h += fInput('q', 'Cerca', f.q, { ph: 'testo…' }).replace('<input', '<input data-f="q"');
   return h + '</div>';
@@ -84,13 +84,12 @@ function attItem(a) {
   const dur = minTxt(a.durata_min) + (a.durata_fatt_min !== '' && a.durata_fatt_min !== a.durata_min && a.durata_fatt_min !== undefined ? ' (fatt. ' + minTxt(a.durata_fatt_min) + ')' : '');
   const who = [a.cliente_id ? nSog(a.cliente_id) : '', a.committente_id && a.committente_uguale === 'no' ? '→ ' + nSog(a.committente_id) : ''].filter(Boolean).join(' ');
   const srv = a.servizio_id ? S.srv[a.servizio_id] : null;
-  return '<button class="item" data-att="' + esc(a.id) + '"><div class="row between"><span class="t">' + (srv && srv.colore ? '<span class="dot" style="background:' + esc(srv.colore) + '"></span>' : '') + esc(a.descrizione || nSrv(a.servizio_id) || 'Attività') + '</span>' +
+  return '<button class="item" data-att="' + esc(a.id) + '"><div class="row between"><span class="t">' + (srv && srv.colore ? '<span class="dot" style="background:' + esc(srv.colore) + '"></span>' : '') + esc(nSrv(a.servizio_id) || a.descrizione || 'Attività') + '</span>' +
     '<span class="mono t nowrap">' + (a.importo_compenso !== '' && a.importo_compenso !== undefined ? eur(a.importo_compenso) : '') + '</span></div>' +
     '<div class="m">' + esc(parts.join(' · ')) + ' · ' + esc(dur) + '</div>' +
-    '<div class="m">' + esc([who, nSrv(a.servizio_id), a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : ''].filter(Boolean).join(' · ')) + '</div>' +
+    '<div class="m">' + esc([who, a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : ''].filter(Boolean).join(' · ')) + '</div>' +
     '<div class="badges">' +
-    (a.fatturabile ? '<span class="badge">' + esc(lab(L.fatt, a.fatturabile)) + '</span>' : '') +
-    (d.compenso_id ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span><span class="badge ' + (badgeCls[d.stato_incasso] || '') + '">' + esc(lab(L.incasso, d.stato_incasso)) + '</span>' : '') +
+    (d.compenso_id ? '<span class="badge ' + (badgeCls[d.stage] || '') + '">' + esc(lab(L.stage, d.stage)) + '</span>' + (d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + (d.stato_incasso === 'parziale' ? '<span class="badge info">Incasso parziale</span>' : '') : '') +
     (a.origine && a.origine !== 'manuale' ? '<span class="badge">' + esc(a.origine) + '</span>' : '') + '</div></button>';
 }
 document.addEventListener('click', (e) => {
@@ -109,7 +108,6 @@ VIEWS.dashboard = async function (v, p, token) {
   setTimerState(d.timer); tickChip();
   const t = d.report.totali, hasData = t.n > 0 || t.compenso > 0 || t.spese_addebitate > 0 || t.spese_costo > 0;
   const k = (l, val, s) => '<div class="kpi"><div class="l">' + esc(l) + '</div><div class="v">' + val + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>';
-  const accPct = (S.boot.settings || {}).accantonamento_pct || '25';
   v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true }) +
     (d.timer.attivo ? '<div class="notice ok row between"><span>⏱ Timer in corso: ' + esc(d.timer.attivo.nota || nSrv(d.timer.attivo.servizio_id) || nSog(d.timer.attivo.cliente_id) || 'senza cliente') + '</span><button class="btn sm" data-go="timer">Apri</button></div>' : '') +
     (d.timer.in_attesa ? '<div class="notice warn row between"><span>Hai un timer concluso non ancora registrato.</span><button class="btn sm" data-go="timer">Registra</button></div>' : '') +
@@ -118,13 +116,13 @@ VIEWS.dashboard = async function (v, p, token) {
     k('Ore oggi', minTxt(d.ore.oggi)) + k('Ore questa settimana', minTxt(d.ore.settimana)) + k('Ore questo mese', minTxt(d.ore.mese)) +
     k('Ore nel periodo', minTxt(t.min_eff), t.perc_fatturabile === null ? 'nessuna attività' : 'tempo fatturabile: ' + num1.format(t.perc_fatturabile) + '%') +
     k('Compensi maturati', eur(t.compenso), 'lordo' + (t.compensi_previsti ? ' · previsti: ' + eur(t.compensi_previsti) : '')) +
-    k('Da fatturare / documentare', eur(t.da_documentare), 'solo prestazioni «fatturabili»') +
-    k('Fatturato / documentato', eur(t.documentato), 'documenti con stato «emesso»') +
+    k('Da fatturare', eur(t.da_documentare), 'maturato con fattura, non ancora fatturato') +
+    k('Fatturato (documentato)', eur(t.documentato), 'fatture emesse sui compensi maturati') +
     k('Da incassare', eur(t.residuo), 'maturato − incassato') +
     k('Incassato', eur(t.incassato), 'sui compensi del periodo · ricevuti nel periodo: ' + eur(t.incassi_periodo)) +
     k('Spese addebitate', eur(t.spese_addebitate), 'riconosciute: ' + eur(t.spese_riconosciute)) +
     k('Spese effettive inserite', eur(t.spese_costo), 'solo dove compilate') +
-    k('Accantonamento stimato ' + esc(accPct) + '%', eur(t.accantonamento), 'stima interna sul lordo, non un calcolo delle imposte') +
+    k('Accantonamento stimato', eur(t.accantonamento), 'secondo il trattamento fiscale · stima interna') +
     k('Tariffa oraria effettiva', t.tariffa_eff === null ? '—' : eur(t.tariffa_eff), 'maturato ÷ ore effettive') +
     '</div>' +
     '<div class="cols2" style="margin-top:12px"><div class="card"><h3>Ore per settimana (ultime 8)</h3>' +
@@ -165,29 +163,31 @@ async function openAttivita(idOrNull, preset) {
     rec = extra.record;
   }
   const isNew = !rec;
-  const r = Object.assign({ data: ymdNow(), fatturabile: '', quantita: '', tariffa_snap: '' }, preset || {}, rec || {});
-  const settings = S.boot.settings || {};
+  const d = extra ? extra._d : null;
+  const r = Object.assign({ data: ymdNow(), quantita: '', tariffa_snap: '', trattamento_fiscale: '' }, preset || {}, rec || {});
+  const defStato = (data) => (data > ymdNow() ? 'previsto' : 'maturato');
   let snap = rec && rec.modalita_prezzo_snap ? { modalita: rec.modalita_prezzo_snap, arrot: Number(rec.arrotondamento_snap) || 0 } : null;
   let manual = !!(rec && rec.compenso_tipo === 'manuale');
   let durTouched = !!rec || (preset && preset.durata_min !== undefined);
   let cmTouched = !!(rec && rec.committente_id && rec.committente_id !== rec.cliente_id) || !!(preset && preset.committente_id);
-  if (!snap && r.servizio_id && S.srv[r.servizio_id]) { const s = S.srv[r.servizio_id]; snap = { modalita: s.modalita_prezzo, arrot: Number(s.arrotondamento_min) || 0 }; }
-  const d = extra ? extra._d : null;
-  const cats = setList('categorie_servizio');
+  let scTouched = !!(d && d.stato_compenso);
+  if (!snap && r.servizio_id && S.srv[r.servizio_id]) { const s0 = S.srv[r.servizio_id]; snap = { modalita: s0.modalita_prezzo, arrot: Number(s0.arrotondamento_min) || 0 }; }
+  const stato0 = (d && d.stato_compenso) || preset && preset.stato_compenso || defStato(r.data);
+  const optsCli = optSog(r.cliente_id, 'Nessuno (attività interna)');
 
   const body = '<div class="form" id="attForm">' +
+    fCombo('servizio_id', 'Servizio / prodotto a catalogo', optSrv(r.servizio_id, 'Nessuno'), r.servizio_id, { cls: 'full', hint: 'Il titolo dell\'attività è il nome del servizio. I servizi si gestiscono in «Servizi e tariffe».', ph: 'Scrivi per cercare…' }) +
     fInput('data', 'Data', r.data, { type: 'date', req: true, cls: 'half-sm' }) +
     fInput('durata_min', 'Durata effettiva (min)', r.durata_min === undefined ? '' : r.durata_min, { type: 'number', inputmode: 'numeric', min: 0, step: 1, req: true, cls: 'half-sm', hint: 'Si compila dagli orari, oppure scrivila a mano' }) +
     fInput('ora_inizio', 'Ora inizio', r.ora_inizio, { type: 'time', cls: 'half-sm' }) + fInput('ora_fine', 'Ora fine', r.ora_fine, { type: 'time', cls: 'half-sm' }) +
-    fSelect('cliente_id', 'Cliente (presso cui si svolge / destinatario)', optSog(r.cliente_id, 'Nessuno (attività interna)'), r.cliente_id, { cls: 'full' }) +
-    fSelect('committente_id', 'Committente (compenso / fattura)', optSog(r.committente_id, 'Uguale al cliente'), r.committente_id, { cls: 'full', hint: 'Precompilato uguale al cliente; modificabile' }) +
+    fCombo('cliente_id', 'Cliente (presso cui si svolge / destinatario)', optsCli, r.cliente_id, { cls: 'full', create: createSoggettoFrom, createLabel: 'Crea cliente' }) +
+    fCombo('committente_id', 'Committente (compenso / fattura)', optSog(r.committente_id, 'Uguale al cliente'), r.committente_id, { cls: 'full', create: createSoggettoFrom, createLabel: 'Crea committente', hint: 'Precompilato con il committente predefinito del cliente, altrimenti con il cliente stesso; modificabile' }) +
     '<div class="full small muted" id="cmFlag"></div>' +
-    fSelect('servizio_id', 'Servizio', optSrv(r.servizio_id, 'Nessuno'), r.servizio_id, { cls: 'full' }) +
-    fInput('categoria', 'Categoria', r.categoria, { list: 'dlCat', cls: 'half-sm' }) + dataList('dlCat', cats) +
-    fSelect('fatturabile', 'Prestazione fatturabile / documentabile', [['', '(dal servizio)'], ['si', 'Sì'], ['no', 'No'], ['da_verificare', 'Da verificare']], r.fatturabile, { cls: 'half-sm' }) +
-    fInput('descrizione', 'Descrizione', r.descrizione, { cls: 'full' }) +
-    fSelect('opportunita_id', 'Opportunità commerciale collegata', optOpp(r.opportunita_id, 'Nessuna'), r.opportunita_id, { cls: 'full' }) +
-    '<div class="sect">Tariffa e compenso</div>' +
+    fCombo('opportunita_id', 'Opportunità commerciale collegata', optOpp(r.opportunita_id, 'Nessuna'), r.opportunita_id, { cls: 'full' }) +
+    '<div class="sect">Compenso</div>' +
+    fSelect('stato_compenso', 'Stato del compenso', [['maturato', 'Maturato: prestazione svolta'], ['previsto', 'Previsto: solo pianificata']], stato0, { cls: 'full', hint: 'Maturato = l\'hai fatta e ti spetta (si può fatturare). Previsto = è in programma, non ancora fatta.' }) +
+    fSelect('trattamento_fiscale', 'Trattamento fiscale', optRegimi('Scegli…'), r.trattamento_fiscale, { cls: 'full' }) +
+    '<div class="full small muted" id="regHint"></div>' +
     fInput('tariffa_snap', 'Tariffa applicata (€)', r.tariffa_snap, { type: 'number', min: 0, step: '0.01', cls: 'half-sm', hint: 'Copia della tariffa al momento della registrazione' }) +
     fInput('quantita', 'Quantità (giornate/unità)', r.quantita, { type: 'number', min: 0, step: '0.5', cls: 'half-sm', ph: '1', hint: 'Per tariffe giornaliere' }) +
     '<div class="preview" id="attPrev"></div>' +
@@ -195,16 +195,16 @@ async function openAttivita(idOrNull, preset) {
     '<div class="full"><button type="button" class="btn sm" id="attRecalc">↺ Torna al calcolo automatico</button></div>' +
     fArea('note', 'Note', r.note, { cls: 'full' }) +
     '</div>' +
-    (d && d.compenso_id ? '<div class="card" style="margin-top:12px"><h3>Documento e pagamento</h3><div class="badges row"><span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span><span class="badge ' + (badgeCls[d.stato_incasso] || '') + '">' + esc(lab(L.incasso, d.stato_incasso)) + '</span></div>' +
+    (d && d.compenso_id ? '<div class="card" style="margin-top:12px"><h3>Dove si trova il compenso</h3><div class="badges row"><span class="badge ' + (badgeCls[d.stage] || '') + '">' + esc(lab(L.stage, d.stage)) + '</span>' + (d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + '<span class="badge ' + (badgeCls[d.stato_incasso] || '') + '">' + esc(lab(L.incasso, d.stato_incasso)) + '</span></div>' +
       '<p class="small">Compenso ' + eur(d.importo) + ' · documentato ' + eur(d.documentato) + ' · incassato ' + eur(d.incassato) + ' · residuo ' + eur(d.residuo) + (d.metodo ? ' · ultimo incasso ' + esc(d.metodo) + ' ' + dIt(d.data_incasso) : '') + '</p>' +
-      '<div class="row"><button class="btn sm" id="attGoComp">Documenti e pagamenti</button></div></div>' : '') +
+      '<div class="row"><button class="btn sm" id="attGoComp">Fatture e incassi</button></div></div>' : '') +
     (extra && extra.spese && extra.spese.length ? '<div class="card"><h3>Spese collegate</h3>' + extra.spese.map((s) => '<div class="small">' + dIt(s.data) + ' · ' + esc(s.descrizione) + ' · addebitato ' + eur(s.importo_addebitato) + (s.costo_effettivo !== '' ? ' · costo ' + eur(s.costo_effettivo) : '') + '</div>').join('') + '</div>' : '') +
     (!isNew ? '<div class="row"><button class="btn sm" id="attAddSpesa">+ Aggiungi spesa/trasferta</button></div>' : '');
 
   const m = openModal({
     title: isNew ? 'Nuova attività' : 'Modifica attività', body, sticky: true,
     actions: [].concat(!isNew ? [{ label: 'Elimina', cls: 'danger', onClick: async (mm) => {
-      if (!(await confirmBox('Eliminare l\'attività?', 'L\'operazione elimina questa registrazione' + (d && d.compenso_id ? ' e il compenso collegato (se senza pagamenti/documenti)' : '') + '. Non è reversibile.', 'Elimina', true))) return;
+      if (!(await confirmBox('Eliminare l\'attività?', 'L\'operazione elimina questa registrazione' + (d && d.compenso_id ? ' e il compenso collegato (se senza pagamenti/fatture)' : '') + '. Non è reversibile.', 'Elimina', true))) return;
       await call('remove', { table: 'Attivita', id: rec.id }); mm.close(); toast('Attività eliminata', 'ok'); render();
     } }] : []).concat([{ label: 'Salva', cls: 'primary', onClick: async (mm) => {
       const f = readForm(mm.body);
@@ -224,9 +224,10 @@ async function openAttivita(idOrNull, preset) {
     const cl = q('cliente_id').value, cm = q('committente_id').value || cl;
     $('#cmFlag', root).textContent = cl ? 'Committente uguale al cliente della prestazione: ' + (cm === cl ? 'sì' : 'no') : '';
   }
+  function updateReg() { $('#regHint', root).textContent = regimeDesc(regimeOf(q('trattamento_fiscale').value)); }
   function recalc() {
     const f = readForm(root);
-    let dur = toNumC(f.durata_min) || 0;
+    const dur = toNumC(f.durata_min) || 0;
     const modalita = snap ? snap.modalita : 'nessuno', step = snap ? snap.arrot : 0;
     const dFatt = (modalita === 'oraria' || step > 0) ? roundBillable(dur, step) : '';
     const comp = computeCompenso({ modalita, tariffa: f.tariffa_snap, durata_min: dur, durata_fatt_min: dFatt, quantita: f.quantita });
@@ -236,29 +237,31 @@ async function openAttivita(idOrNull, preset) {
       '<br><b>Modalità:</b> ' + esc(lab(L.modalita, modalita)) + ' · <b>compenso ' + (manual ? 'manuale' : 'calcolato') + ':</b> ' + (imp.value === '' ? 'nessuno' : eur(imp.value)) + (manual ? '' : (comp === null ? ' (nessuna tariffa o servizio senza compenso diretto)' : ''));
   }
   function onServizio(init) {
-    const s = S.srv[q('servizio_id').value];
-    if (s) {
-      snap = { modalita: s.modalita_prezzo, arrot: Number(s.arrotondamento_min) || 0 };
+    const s0 = S.srv[q('servizio_id').value];
+    if (s0) {
+      snap = { modalita: s0.modalita_prezzo, arrot: Number(s0.arrotondamento_min) || 0 };
       if (!init) {
-        q('tariffa_snap').value = s.tariffa === '' ? '' : s.tariffa;
-        if (s.categoria) q('categoria').value = s.categoria;
-        q('fatturabile').value = s.fatturabile_default && s.fatturabile_default !== 'da_verificare' ? s.fatturabile_default : '';
-        if (s.modalita_prezzo === 'giornaliera' && !durTouched && !q('durata_min').value) q('durata_min').value = s.durata_giornata_min || '';
-        if (!q('committente_id').value && s.committente_predefinito_id && !q('cliente_id').value) q('committente_id').value = s.committente_predefinito_id;
+        q('tariffa_snap').value = s0.tariffa === '' ? '' : s0.tariffa;
+        q('trattamento_fiscale').value = s0.trattamento_fiscale || '';
+        if (s0.modalita_prezzo === 'giornaliera' && !durTouched && !q('durata_min').value) q('durata_min').value = s0.durata_giornata_min || '';
       }
-    } else if (!init) { snap = { modalita: 'nessuno', arrot: 0 }; q('tariffa_snap').value = ''; }
+    } else if (!init) { snap = { modalita: 'nessuno', arrot: 0 }; q('tariffa_snap').value = ''; q('trattamento_fiscale').value = ''; }
+    updateReg();
   }
   q('cliente_id').onchange = () => {
     const c = S.sog[q('cliente_id').value];
-    if (!cmTouched) q('committente_id').value = c ? (c.committente_predefinito_id || c.id) : '';
+    if (!cmTouched) comboSet(q('committente_id'), c ? (c.committente_predefinito_id || c.id) : '');
     updateFlag(); recalc();
   };
   q('committente_id').onchange = () => { cmTouched = true; updateFlag(); };
   q('servizio_id').onchange = () => { onServizio(false); recalc(); };
+  q('trattamento_fiscale').onchange = updateReg;
+  q('data').onchange = () => { if (!scTouched) q('stato_compenso').value = defStato(q('data').value); };
+  q('stato_compenso').onchange = () => { scTouched = true; };
   const timesToDur = () => {
     if (durTouched && q('durata_min').value !== '') { if (!q('ora_inizio').value || !q('ora_fine').value) return; }
-    const a = q('ora_inizio').value, b = q('ora_fine').value;
-    if (a && b) { let x = (+b.slice(0, 2) * 60 + +b.slice(3)) - (+a.slice(0, 2) * 60 + +a.slice(3)); if (x < 0) x += 1440; q('durata_min').value = x; durTouched = false; }
+    const a1 = q('ora_inizio').value, b1 = q('ora_fine').value;
+    if (a1 && b1) { let x = (+b1.slice(0, 2) * 60 + +b1.slice(3)) - (+a1.slice(0, 2) * 60 + +a1.slice(3)); if (x < 0) x += 1440; q('durata_min').value = x; durTouched = false; }
     recalc();
   };
   q('ora_inizio').onchange = timesToDur; q('ora_fine').onchange = timesToDur;
@@ -267,8 +270,8 @@ async function openAttivita(idOrNull, preset) {
   q('importo_compenso').oninput = () => { manual = q('importo_compenso').value !== ''; recalc(); };
   $('#attRecalc', root).onclick = () => { manual = false; recalc(); };
   if (!r.tariffa_snap && r.servizio_id && isNew) onServizio(false); else onServizio(true);
-  if (isNew && !q('committente_id').value && q('cliente_id').value) { const c = S.sog[q('cliente_id').value]; q('committente_id').value = c ? (c.committente_predefinito_id || c.id) : ''; }
-  updateFlag(); recalc();
+  if (isNew && !q('committente_id').value && q('cliente_id').value) { const c = S.sog[q('cliente_id').value]; comboSet(q('committente_id'), c ? (c.committente_predefinito_id || c.id) : ''); }
+  updateFlag(); updateReg(); recalc();
   const gc = $('#attGoComp', root); if (gc) gc.onclick = () => { m.close(); openCompenso(d.compenso_id); };
   const as = $('#attAddSpesa', root); if (as) as.onclick = () => { m.close(); openSpesa(null, { attivita_id: rec.id, committente_id: rec.committente_id, opportunita_id: rec.opportunita_id, data: rec.data }); };
 }
@@ -304,9 +307,9 @@ VIEWS.timer = async function (v, p, token) {
     h += '<div class="card"><div class="seg" role="tablist"><button data-tt="cronometro" class="' + (u.tipo === 'cronometro' ? 'on' : '') + '">Cronometro</button><button data-tt="countdown" class="' + (u.tipo === 'countdown' ? 'on' : '') + '">Countdown</button></div>' +
       '<div class="clock" id="clock">' + (u.tipo === 'countdown' ? clockTxt(u.target * 60000) : '0:00') + '</div><div class="form" id="tForm">' +
       (u.tipo === 'countdown' ? fSelect('target', 'Durata', Array.from({ length: 32 }, (_, i) => [(i + 1) * 15, minTxt((i + 1) * 15)]), u.target, { cls: 'full' }) : '') +
-      fSelect('cliente_id', 'Cliente (facoltativo)', optSog(u.cliente_id, 'Nessuno'), u.cliente_id, { cls: 'full' }) +
-      fSelect('servizio_id', 'Servizio (facoltativo)', optSrv(u.servizio_id, 'Nessuno'), u.servizio_id, { cls: 'full' }) +
-      fSelect('opportunita_id', 'Opportunità (facoltativa)', optOpp(u.opportunita_id, 'Nessuna'), u.opportunita_id, { cls: 'full' }) +
+      fCombo('cliente_id', 'Cliente (facoltativo)', optSog(u.cliente_id, 'Nessuno'), u.cliente_id, { cls: 'full', create: createSoggettoFrom, createLabel: 'Crea cliente' }) +
+      fCombo('servizio_id', 'Servizio (facoltativo)', optSrv(u.servizio_id, 'Nessuno'), u.servizio_id, { cls: 'full' }) +
+      fCombo('opportunita_id', 'Opportunità (facoltativa)', optOpp(u.opportunita_id, 'Nessuna'), u.opportunita_id, { cls: 'full' }) +
       fInput('nota', 'Nota', u.nota, { cls: 'full' }) + '</div><button class="btn primary block" id="tStart" style="margin-top:12px">▶ Avvia</button></div>';
   }
   h += '<div class="notice">Il tempo viene calcolato dagli istanti salvati sul database: se chiudi la pagina o il telefono va in sospensione, riaprendo l\'app il conteggio è corretto. ' +
@@ -330,11 +333,11 @@ VIEWS.timer = async function (v, p, token) {
   bind('tResume', async () => { unlockAudio(); setTimerState(await call('timerResume', {})); render(); });
   bind('tStop', async () => {
     const r = await call('timerStop', {}); setTimerState(r); tickChip();
-    openAttivita(null, Object.assign({}, r.proposta, { descrizione: r.proposta.note || '', note: '' }));
+    openAttivita(null, Object.assign({}, r.proposta, { note: r.proposta.note || '' }));
     render();
   });
   bind('tDiscard', async () => { if (await confirmBox('Scartare il timer?', 'Il tempo misurato non verrà registrato.', 'Scarta', true)) { setTimerState(await call('timerDiscard', {})); render(); } });
-  bind('tRegPending', async () => { const pr = ts.in_attesa.proposta; openAttivita(null, Object.assign({}, pr, { descrizione: pr.note || '', note: '' })); });
+  bind('tRegPending', async () => { const pr = ts.in_attesa.proposta; openAttivita(null, Object.assign({}, pr, { note: pr.note || '' })); });
   bind('tDiscardPending', async () => { if (await confirmBox('Scartare il timer concluso?', 'Il tempo misurato non verrà registrato.', 'Scarta', true)) { await call('timerDiscard', { id: ts.in_attesa.timer.id }); render(); } });
   VIEWS.__timerTick = function () {
     const c = $('#clock'); const tt = S.timer && S.timer.attivo; if (!c || !tt) return;

@@ -53,7 +53,7 @@ vc = must_replace(vc, "$('[name=\"expDrive\"]', v).checked", "false", 'expDrive 
 vc = must_replace(vc, "Conserva i backup in una cartella Drive (consigliato: «Salva su Drive» li mette accanto al database).", "Conserva i backup in una cartella Drive.", 'testo backup')
 vc = must_replace(vc, " Se il download non parte, usa «Salva su Drive».", " Conferma il salvataggio quando richiesto.", 'testo download')
 # tema gestito dal visualizzatore
-vc = must_replace(vc, """'<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>' +""", "", 'card tema')
+vc = must_replace(vc, """    '<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>';""", "    '';", 'card tema')
 vc = must_replace(vc, """  $('[name="theme"]', v).onchange = (e) => { applyTheme(e.target.value); try { localStorage.setItem('ft-theme', e.target.value); } catch (err) { /* ignora */ } };\n""", "", 'handler tema')
 boot = must_replace(boot, "  try { applyTheme(localStorage.getItem('ft-theme') || 'auto'); } catch (e) { /* storage non disponibile */ }\n", "", 'boot tema')
 boot = must_replace(boot, "Il database Google Sheet non è ancora pronto o manca qualche foglio/colonna.", "Il database non è ancora pronto o manca qualche foglio/colonna.", 'testo boot')

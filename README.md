@@ -22,7 +22,7 @@ src/                    ← tutto il codice da caricare su Apps Script
   ImportExport.gs         import CSV (anteprima→conferma), export CSV, backup/ripristino JSON
   Api.gs                  doGet, controllo accessi, dispatcher api(), dashboard e report
   Index.html, Styles.html, App.html, ViewsA/B/C.html, Boot.html   interfaccia
-test/run.js             76 test automatici della logica server (Node)
+test/run.js             86 test automatici della logica server (Node)
 dev/                    simulatore di Apps Script + server locale + prova UI in Chromium
 docs/screens/           schermate dal simulatore locale
 TESTS.md                checklist di collaudo (cosa è verificato e cosa va provato su Google)
@@ -101,13 +101,13 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Attività** | Registro con filtri. Il pulsante **+** apre la scheda rapida: data, orari (la durata si calcola), cliente, committente, servizio, opportunità, compenso. |
 | **Timer** | Cronometro (avvio/pausa/ripresa/stop) e countdown a multipli di 15 min. Allo stop si apre la scheda attività precompilata. |
 | **Clienti e committenti** | Un'unica anagrafica con ruoli (cliente della prestazione, committente, pagatore) e committente predefinito. |
-| **Servizi e tariffe** | Catalogo: oraria / giornaliera / importo fisso / senza compenso diretto; arrotondamento per servizio; trattamento fiscale. |
+| **Servizi e tariffe** | Il **catalogo dei prodotti**: codice, categoria (gestibile), oraria / giornaliera / importo fisso / senza compenso diretto, arrotondamento, trattamento fiscale. Attività, opportunità e compensi si scelgono da qui: niente titoli scritti a mano. |
 | **Opportunità commerciali** | Attività e spese si accumulano; il compenso lo inserisci tu quando lo conosci. |
-| **Compensi, documenti e pagamenti** | Per ogni compenso: documenti emessi e pagamenti (parziali/multipli), saldo residuo automatico. |
+| **Compensi, documenti e pagamenti** | Non si inserisce nulla: l'elenco si compila dalle attività e i compensi si spostano tra i «serbatoi» **Previsto → Maturato → Documentato → Incassato**. Dentro ogni compenso emetti la fattura e registri gli incassi (parziali/multipli, metodo e pagatore). |
 | **Spese e trasferte** | Costo effettivo (facoltativo), importo addebitato, importo riconosciuto: tre dati distinti. |
 | **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
 | **Importazione ed esportazione** | Inizializzazione, import CSV, export CSV, backup/ripristino JSON, registro importazioni. |
-| **Impostazioni** | Accantonamento %, ritenuta %, arrotondamento, metodi di pagamento, categorie, stati documento. |
+| **Impostazioni** | Trattamenti fiscali (fattura sì/no, accantonamento %, ritenuta %), arrotondamento, metodi di pagamento, categorie di servizio e di spesa. |
 
 ### Regole di calcolo (tutte verificate dai test)
 - **Durata effettiva** sempre al minuto. **Durata fatturabile** (servizi a ore): `ceil(minuti / 15) × 15` → 1–15 → 15, 16–30 → 30, 31–45 → 45, 46–60 → 60; durata 0 → 0. L'arrotondamento è **per servizio** (0 = nessuno) e non altera mai la durata effettiva.
@@ -115,11 +115,13 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 - **Snapshot tariffa:** ogni attività conserva la tariffa, la modalità e l'arrotondamento del momento. Cambiare il catalogo **non** modifica le attività storiche; puoi anche impostare una tariffa diversa sulla singola attività.
 - **Importo manuale:** se digiti tu l'importo, resta «manuale» anche alle modifiche successive; «↺ Torna al calcolo automatico» ripristina il calcolo.
 - **Committente ≠ cliente:** il committente è precompilato uguale al cliente (o al committente predefinito del cliente) ma sempre modificabile; l'app mostra «committente uguale al cliente: sì/no». Il **pagatore effettivo** si registra sul singolo pagamento.
-- **Compenso ≠ documento ≠ incasso:** sono tre piani separati. Il metodo di pagamento non determina mai lo stato del documento. Lo stato documento passa a «emesso» da solo solo quando i documenti emessi coprono il compenso (e torna «da emettere» se ne elimini uno); puoi comunque impostarlo a mano.
+- **Stato del compenso:** *Previsto* = prestazione solo pianificata; *Maturato* = prestazione svolta, ti spetta. Per le attività è maturato se la data è oggi o passata, previsto se futura (modificabile).
+- **Trattamento fiscale** (elenco in Impostazioni, scelto sul servizio e modificabile sulla singola attività): decide se si emette fattura, l'accantonamento % (25% per «Fattura - regime forfettario», 0 per gli altri) e la ritenuta (20% per «Fattura con ritenuta d'acconto», vuota = nessuna). Percentuali ritoccabili su servizio e compenso. «Nessuna fattura» salta il documento.
+- **Serbatoi (derivati, non si impostano a mano):** *Previsto* → *Maturato* (svolto; con fattura: non ancora fatturato) → *Documentato* (fattura emessa per l'intero importo) → *Incassato* (pagato per intero). *Da incassare* = maturati + documentati (residuo). Il metodo di pagamento non determina mai lo stato del documento.
 - **Nessun doppio conteggio:** un compenso è una riga sola anche con più pagamenti/documenti; una spesa è una riga sola anche se collegata sia ad attività sia ad opportunità.
 - **Maturato vs previsto:** i compensi «previsti» non entrano in maturato/da incassare.
 - **Tariffa oraria effettiva** = compensi maturati ÷ ore effettive. **% tempo fatturabile** = minuti delle attività «fatturabili» ÷ minuti totali.
-- **Accantonamento gestionale** (25% predefinito) = stima interna sul **lordo**, non è un calcolo delle imposte né «utile netto». **Ritenuta** (20% predefinita) applicata **solo** dove la attivi (per servizio o per compenso).
+- **Accantonamento gestionale** = stima interna sul **lordo** secondo il trattamento fiscale, non è un calcolo delle imposte né «utile netto». **Ritenuta** solo dove il trattamento (o una tua modifica) la prevede.
 - **Periodo nei totali:** maturato/documentato/incassato/da incassare riguardano i compensi con **data di maturazione** nel periodo; «incassi ricevuti nel periodo» è mostrato a parte, per data di pagamento.
 
 ### Timer
@@ -185,7 +187,7 @@ Per aggiungere un campo in futuro: aggiungi la colonna in `Schema.gs`, ricarica 
 ## 7. Sviluppo e collaudo locale
 
 ```bash
-npm test                 # 76 test della logica server sul simulatore in memoria
+npm test                 # 86 test della logica server sul simulatore in memoria
 npm run test:ui          # prova dell'interfaccia in Chromium (mobile + desktop)  [richiede Playwright globale]
 npm run dev              # http://localhost:8787 con dati di esempio (solo simulatore)
 ```
