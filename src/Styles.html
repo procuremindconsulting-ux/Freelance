@@ -129,6 +129,40 @@ main { padding: 14px 16px 24px; max-width: 1100px; margin: 0 auto; }
 .stage.on { border-color: var(--brand); background: var(--brand-soft); }
 .stage .l { font-size: .78rem; color: var(--muted); } .stage .v { font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; } .stage .n { font-size: .75rem; color: var(--muted); }
 
+/* barra di avanzamento a blocchi */
+.steps { display: flex; gap: 4px; margin-top: 8px; }
+.step { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.step i { display: block; height: 9px; border-radius: 3px; background: var(--line); }
+.step b { font-size: .66rem; font-weight: 600; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.step.done i { background: var(--brand); opacity: .5; }
+.step.cur i { background: var(--brand); }
+.step.cur b { color: var(--text); font-weight: 700; }
+.steps.sm i { height: 6px; } .steps.sm b { display: none; } .steps.sm .step.cur b { display: block; }
+
+/* categoria: striscia colorata a sinistra */
+.item.catstripe { border-left: 6px solid var(--catc, var(--line)); }
+
+/* clienti e committenti: spunte, albero, luoghi */
+.sogline { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; }
+.sogmain { min-width: 0; flex: 1 1 160px; }
+.sogside { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; margin-left: auto; text-align: right; }
+.roles { display: inline-flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.rk { display: inline-flex; align-items: center; gap: 4px; font-size: .74rem; color: var(--muted); white-space: nowrap; }
+.rk i { display: inline-block; width: 15px; height: 15px; border: 1.5px solid var(--line); border-radius: 4px; font-style: normal; font-size: 11px; line-height: 12px; text-align: center; color: transparent; font-weight: 700; }
+.rk.on { color: var(--text); } .rk.on i { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.abit { font-size: .76rem; color: var(--muted); } .abit b { color: var(--text); font-weight: 600; }
+.tnode { display: flex; align-items: flex-start; gap: 6px; }
+.tnode > .item { flex: 1; min-width: 0; }
+.tg { flex: none; width: 30px; height: 30px; margin-top: 10px; border: 0; background: var(--surface-2); border-radius: 8px; cursor: pointer; color: var(--text); font-size: .9rem; }
+.tg.empty { visibility: hidden; }
+.tkids { margin-left: 15px; padding-left: 12px; border-left: 2px solid var(--line); }
+.tkids .item { background: var(--surface); }
+.locrow { cursor: default; } .locrow .row { margin-top: 8px; }
+
+/* selettore colori categoria */
+.swatch { width: 26px; height: 26px; border-radius: 8px; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.swatch.on { border-color: var(--text); box-shadow: 0 0 0 2px var(--surface) inset; }
+
 /* selezione multipla */
 .sel-top { margin-bottom: 8px; min-height: 40px; }
 .selbox { display: none; position: absolute; left: 12px; top: 14px; width: 24px; height: 24px; border: 2px solid var(--line); border-radius: 7px; background: var(--surface); color: transparent; font-size: 16px; line-height: 20px; text-align: center; font-weight: 700; }

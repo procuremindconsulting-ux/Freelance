@@ -54,17 +54,19 @@ document.addEventListener('click', (e) => {
    Importazione una tantum preparata da Claude (doc «ftimport» nell'archivio privato):
    anteprima con controllo duplicati e importi, poi conferma.
    ===================================================================== */
-async function readPendingImport() {
+async function readPendingImport(id) {
+  id = id || 'ftimport';
   try {
-    if (FT.Store.backend === 'db') { const s = await FT.Store.coll.doc('ftimport').get(); return s.exists ? s.data() : null; }
-    if (FT.Store.backend === 'local') { const t = localStorage.getItem('ft_import'); return t ? JSON.parse(t) : null; }
+    if (FT.Store.backend === 'db') { const s = await FT.Store.coll.doc(id).get(); return s.exists ? s.data() : null; }
+    if (FT.Store.backend === 'local') { const t = localStorage.getItem(id === 'ftimport' ? 'ft_import' : 'ft_' + id); return t ? JSON.parse(t) : null; }
   } catch (e) { /* nessuna importazione pronta */ }
   return null;
 }
-async function writeImportState(patch) {
+async function writeImportState(patch, id) {
+  id = id || 'ftimport';
   try {
-    if (FT.Store.backend === 'db') await FT.Store.coll.doc('ftimport').update(patch);
-    else if (FT.Store.backend === 'local') { const p = JSON.parse(localStorage.getItem('ft_import') || '{}'); localStorage.setItem('ft_import', JSON.stringify(Object.assign(p, patch))); }
+    if (FT.Store.backend === 'db') await FT.Store.coll.doc(id).update(patch);
+    else if (FT.Store.backend === 'local') { const k = id === 'ftimport' ? 'ft_import' : 'ft_' + id; const p = JSON.parse(localStorage.getItem(k) || '{}'); localStorage.setItem(k, JSON.stringify(Object.assign(p, patch))); }
   } catch (e) { /* ignora */ }
 }
 const impNorm = (s) => normTxt(s).replace(/\s+/g, ' ').trim();
@@ -147,8 +149,48 @@ async function runImport(plan, p) {
   go('attivita');
 }
 
+/* Seconda importazione: servizi del catalogo + anticipo (doc «ftimport2», kind 'setup2') */
+async function openSetup2(p) {
+  const [srvs, sog, ants] = await Promise.all(['Servizi', 'Soggetti', 'Anticipi'].map((t) => api('list', { table: t, filters: {} }).then((r) => r.rows)));
+  const have = new Set(srvs.map((x) => String(x.codice || '').trim().toLowerCase()));
+  const byName = {}; sog.forEach((x) => { byName[impNorm(x.nome)] = x; });
+  const newSrv = (p.servizi || []).filter((x) => !have.has(String(x.codice).toLowerCase()));
+  const newAnt = (p.anticipi || []).filter((a) => {
+    const c = byName[impNorm(a.committente)];
+    return !ants.some((x) => c && x.committente_id === c.id && x.data === a.data && Math.abs(Number(x.importo) - a.importo) < 0.005);
+  });
+  const missing = [];
+  newAnt.forEach((a) => { if (!byName[impNorm(a.committente)]) missing.push(a.committente); if (a.cliente && !byName[impNorm(a.cliente)]) missing.push(a.cliente); });
+  const body = '<div class="notice">Servizi e anticipo preparati da Claude. Controlla e conferma.</div>' +
+    '<div class="grid kpis" style="margin-bottom:12px"><div class="kpi"><div class="l">Servizi da creare</div><div class="v">' + newSrv.length + '</div><div class="s">' + (newSrv.length ? '' : 'già presenti') + '</div></div>' +
+    '<div class="kpi"><div class="l">Anticipi da registrare</div><div class="v">' + newAnt.length + '</div></div></div>' +
+    (newSrv.length ? '<div class="small">' + newSrv.map((x) => '• <b>' + esc(x.codice) + '</b> ' + esc(x.nome)).join('<br>') + '</div>' : '') +
+    newAnt.map((a) => '<div class="notice" style="margin-top:10px"><b>Anticipo ' + eur(a.importo) + '</b> · ' + dIt(a.data) + '<br>Committente: ' + esc(a.committente) + (a.cliente ? ' · cliente: ' + esc(a.cliente) : '') + '<br>Già fatturato; metodo «' + esc(a.metodo) + '» (ipotesi). Verrà assegnato ai compensi più vecchi di ' + esc(a.cliente || a.committente) + ' (annullabile con «Annulla assegnazioni»).</div>').join('') +
+    (missing.length ? '<div class="notice bad">Soggetti non trovati: ' + esc(missing.join(', ')) + '. Anticipo non registrabile.</div>' : '');
+  openModal({ title: 'Servizi e anticipo', sticky: true, body, actions: [
+    { label: 'Più tardi', onClick: (m) => m.close() },
+    { label: newSrv.length || newAnt.length ? 'Applica' : 'Chiudi', cls: 'primary', onClick: async (m) => {
+      m.close(); busy(true); const out = [];
+      try {
+        for (const x of newSrv) await api('save', { table: 'Servizi', record: Object.assign({ attivo: 'si' }, x) });
+        out.push(newSrv.length + ' servizi creati');
+        if (!missing.length) for (const a of newAnt) {
+          const c = byName[impNorm(a.committente)], k = a.cliente ? byName[impNorm(a.cliente)] : null;
+          const rec = await api('save', { table: 'Anticipi', record: { committente_id: c.id, cliente_id: k ? k.id : '', data: a.data, importo: a.importo, metodo: a.metodo, fattura_data: a.fattura_data || '', note: a.note || '' } });
+          out.push('anticipo ' + eur(a.importo) + ' registrato');
+          if (p.alloca) { const r = await api('anticipoAlloca', { anticipo_id: rec.id }); out.push('assegnato a ' + r.assegnati + ' compensi (' + eur(r.importo) + '), residuo ' + eur(r.residuo)); }
+        }
+        await writeImportState({ done: true, eseguito_il: new Date().toISOString(), esito: out.join('; ') }, 'ftimport2');
+      } catch (e) { toast('Operazione non riuscita: ' + e.message, 'err'); }
+      finally { busy(false); }
+      await refreshRefs(); toast(out.join(' · '), 'ok'); go(S.view);
+    } }] });
+}
+
 window.afterBoot = async function () {
   if (!S.boot || !S.boot.initialized) return;
   const p = await readPendingImport();
-  if (p && !p.done && Array.isArray(p.righe)) openImportPreview(p);
+  if (p && !p.done && Array.isArray(p.righe)) { openImportPreview(p); return; }
+  const q = await readPendingImport('ftimport2');
+  if (q && !q.done && q.kind === 'setup2') openSetup2(q);
 };

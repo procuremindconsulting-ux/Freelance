@@ -71,8 +71,8 @@ function groupTable(rows, title, o) {
   o = o || {};
   const r = rows.slice(0, o.limit || 8);
   if (!r.length) return '<div class="card"><h3>' + esc(title) + '</h3><div class="muted small">Nessun dato nel periodo.</div></div>';
-  return '<div class="card"><h3>' + esc(title) + '</h3><div class="tw"><table class="t"><thead><tr><th>Nome</th><th>Ore eff.</th><th>Ore fatt.</th><th>Maturato</th><th>Documentato</th><th>Incassato</th><th>Da incassare</th><th>Spese add.</th><th>€/h eff.</th></tr></thead><tbody>' +
-    r.map((x) => '<tr><td>' + esc(x.nome) + '</td><td>' + hoursTxt(x.min_eff) + '</td><td>' + (x.min_fatt ? hoursTxt(x.min_fatt) : '—') + '</td><td>' + eur(x.compenso) + '</td><td>' + eur(x.documentato) + '</td><td>' + eur(x.incassato) + '</td><td>' + eur(x.residuo) + '</td><td>' + eur(x.spese_addebitate) + '</td><td>' + (x.tariffa_eff === null ? '—' : eur(x.tariffa_eff)) + '</td></tr>').join('') +
+  return '<div class="card"><h3>' + esc(title) + '</h3><div class="tw"><table class="t"><thead><tr><th>Nome</th><th>Ore eff.</th><th>Ore fatt.</th><th>Maturato</th><th>Documentato</th><th>Incassato</th><th>Da incassare</th><th>Costi</th><th>€/h eff.</th></tr></thead><tbody>' +
+    r.map((x) => '<tr><td>' + esc(x.nome) + '</td><td>' + hoursTxt(x.min_eff) + '</td><td>' + (x.min_fatt ? hoursTxt(x.min_fatt) : '—') + '</td><td>' + eur(x.compenso) + '</td><td>' + eur(x.documentato) + '</td><td>' + eur(x.incassato) + '</td><td>' + eur(x.residuo) + '</td><td>' + eur(x.spese_costo) + '</td><td>' + (x.tariffa_eff === null ? '—' : eur(x.tariffa_eff)) + '</td></tr>').join('') +
     '</tbody></table></div>' + (rows.length > r.length ? '<div class="muted small">Primi ' + r.length + ' di ' + rows.length + ': vedi Report per l\'elenco completo.</div>' : '') + '</div>';
 }
 
@@ -84,13 +84,15 @@ function attItem(a) {
   const dur = minTxt(a.durata_min) + (a.durata_fatt_min !== '' && a.durata_fatt_min !== a.durata_min && a.durata_fatt_min !== undefined ? ' (fatt. ' + minTxt(a.durata_fatt_min) + ')' : '');
   const who = [a.cliente_id ? nSog(a.cliente_id) : '', a.committente_id && a.committente_uguale === 'no' ? '→ ' + nSog(a.committente_id) : ''].filter(Boolean).join(' ');
   const srv = a.servizio_id ? S.srv[a.servizio_id] : null;
-  return '<button class="item" data-att="' + esc(a.id) + '"><div class="row between"><span class="t">' + (srv && srv.colore ? '<span class="dot" style="background:' + esc(srv.colore) + '"></span>' : '') + esc(nSrv(a.servizio_id) || a.descrizione || 'Attività') + '</span>' +
+  const cat = a.categoria || (srv && srv.categoria) || '', col = catColor(cat);
+  return '<button class="item catstripe" style="--catc:' + esc(col || 'var(--line)') + '" data-att="' + esc(a.id) + '"><div class="row between"><span class="t">' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span>' : '') + esc(nSrv(a.servizio_id) || a.descrizione || 'Attività') + '</span>' +
     '<span class="mono t nowrap">' + (a.importo_compenso !== '' && a.importo_compenso !== undefined ? eur(a.importo_compenso) : '') + '</span></div>' +
     '<div class="m">' + esc(parts.join(' · ')) + ' · ' + esc(dur) + '</div>' +
     '<div class="m">' + esc([who, a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : ''].filter(Boolean).join(' · ')) + '</div>' +
     (a.descrizione && a.descrizione !== nSrv(a.servizio_id) ? '<div class="m">' + esc(a.descrizione) + '</div>' : '') +
-    '<div class="badges">' +
-    (d.compenso_id ? '<span class="badge ' + (badgeCls[d.stage] || '') + '">' + esc(lab(L.stage, d.stage)) + '</span>' + (d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + (d.stato_incasso === 'parziale' ? '<span class="badge info">Incasso parziale</span>' : '') : '') +
+    (d.compenso_id ? stageBar(d.stage, a.fatturabile === 'no' ? 'no' : 'si', { sm: true }) : '') +
+    '<div class="badges">' + (cat ? '<span class="badge">' + esc(cat) + '</span>' : '') +
+    (d.compenso_id && d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + (d.stato_incasso === 'parziale' ? '<span class="badge info">Incasso parziale</span>' : '') +
     (a.origine && a.origine !== 'manuale' ? '<span class="badge">' + esc(a.origine) + '</span>' : '') + '</div></button>';
 }
 document.addEventListener('click', (e) => {
@@ -107,7 +109,7 @@ VIEWS.dashboard = async function (v, p, token) {
   const d = await call('dashboard', { filters: f });
   if (stale(token)) return;
   setTimerState(d.timer); tickChip();
-  const t = d.report.totali, hasData = t.n > 0 || t.compenso > 0 || t.spese_addebitate > 0 || t.spese_costo > 0;
+  const t = d.report.totali, hasData = t.n > 0 || t.compenso > 0 || t.anticipi_residuo > 0 || t.spese_costo > 0;
   const k = (l, val, s) => '<div class="kpi"><div class="l">' + esc(l) + '</div><div class="v">' + val + '</div>' + (s ? '<div class="s">' + s + '</div>' : '') + '</div>';
   v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true }) +
     (d.timer.attivo ? '<div class="notice ok row between"><span>⏱ Timer in corso: ' + esc(d.timer.attivo.nota || nSrv(d.timer.attivo.servizio_id) || nSog(d.timer.attivo.cliente_id) || 'senza cliente') + '</span><button class="btn sm" data-go="timer">Apri</button></div>' : '') +
@@ -121,8 +123,8 @@ VIEWS.dashboard = async function (v, p, token) {
     k('Fatturato (documentato)', eur(t.documentato), 'fatture emesse sui compensi maturati') +
     k('Da incassare', eur(t.residuo), 'maturato − incassato') +
     k('Incassato', eur(t.incassato), 'sui compensi del periodo · ricevuti nel periodo: ' + eur(t.incassi_periodo)) +
-    k('Spese addebitate', eur(t.spese_addebitate), 'riconosciute: ' + eur(t.spese_riconosciute)) +
-    k('Spese effettive inserite', eur(t.spese_costo), 'solo dove compilate') +
+    k('Costi (spese)', eur(t.spese_costo), 'costi vivi registrati') +
+    k('Anticipi disponibili', eur(t.anticipi_residuo), 'ricevuti e non ancora assegnati') +
     k('Accantonamento stimato', eur(t.accantonamento), 'secondo il trattamento fiscale · stima interna') +
     k('Tariffa oraria effettiva', t.tariffa_eff === null ? '—' : eur(t.tariffa_eff), 'maturato ÷ ore effettive') +
     '</div>' +
@@ -203,8 +205,8 @@ async function openAttivita(idOrNull, preset) {
     (d && d.compenso_id ? '<div class="card" style="margin-top:12px"><h3>Dove si trova il compenso</h3><div class="badges row"><span class="badge ' + (badgeCls[d.stage] || '') + '">' + esc(lab(L.stage, d.stage)) + '</span>' + (d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + '<span class="badge ' + (badgeCls[d.stato_incasso] || '') + '">' + esc(lab(L.incasso, d.stato_incasso)) + '</span></div>' +
       '<p class="small">Compenso ' + eur(d.importo) + ' · documentato ' + eur(d.documentato) + ' · incassato ' + eur(d.incassato) + ' · residuo ' + eur(d.residuo) + (d.metodo ? ' · ultimo incasso ' + esc(d.metodo) + ' ' + dIt(d.data_incasso) : '') + '</p>' +
       '<div class="row"><button class="btn sm" id="attGoComp">Fatture e incassi</button></div></div>' : '') +
-    (extra && extra.spese && extra.spese.length ? '<div class="card"><h3>Spese collegate</h3>' + extra.spese.map((s) => '<div class="small">' + dIt(s.data) + ' · ' + esc(s.descrizione) + ' · addebitato ' + eur(s.importo_addebitato) + (s.costo_effettivo !== '' ? ' · costo ' + eur(s.costo_effettivo) : '') + '</div>').join('') + '</div>' : '') +
-    (!isNew ? '<div class="row"><button class="btn sm" id="attAddSpesa">+ Aggiungi spesa/trasferta</button></div>' : '');
+    (extra && extra.spese && extra.spese.length ? '<div class="card"><h3>Costi collegati</h3>' + extra.spese.map((s) => '<div class="small">' + dIt(s.data) + ' · ' + esc(s.descrizione) + ' · ' + eur(s.costo_effettivo) + '</div>').join('') + '</div>' : '') +
+    (!isNew ? '<div class="row"><button class="btn sm" id="attAddSpesa">+ Aggiungi costo</button></div>' : '');
 
   const m = openModal({
     title: isNew ? 'Nuova attività' : 'Modifica attività', body, sticky: true,

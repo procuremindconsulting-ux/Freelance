@@ -64,10 +64,7 @@ const BULK_SPECS = {
   Spese: () => [
     { k: 'data', label: 'Data', kind: 'date' },
     { k: 'categoria', label: 'Categoria', kind: 'text', list: setList('categorie_spesa') },
-    { k: 'committente_id', label: 'Addebitata a', kind: 'combo', opts: () => optSog('', 'Nessuno'), create: createSoggettoFrom, createLabel: 'Crea soggetto' },
-    { k: 'stato_riconoscimento', label: 'Stato del riconoscimento', kind: 'select', opts: () => keepOpt.concat(Object.keys(L.riconosc).map((x) => [x, L.riconosc[x]])) },
-    { k: 'e_trasferta', label: 'È una trasferta', kind: 'select', opts: () => SINO },
-    { k: 'importo_riconosciuto', label: 'Importo riconosciuto (€)', kind: 'number' },
+    { k: 'costo_effettivo', label: 'Importo sostenuto (€)', kind: 'number' },
     { k: 'opportunita_id', label: 'Opportunità', kind: 'combo', opts: () => optOpp('', 'Nessuna') },
     { k: 'note', label: 'Note', kind: 'area' }
   ]
@@ -89,7 +86,8 @@ function selectable(v, cfg) {
   [...S.sel.ids].forEach((id) => { if (!present.has(id)) S.sel.ids.delete(id); });
   const top = document.createElement('div');
   top.className = 'sel-top row between'; top.id = 'selTop';
-  items[0].parentNode.insertBefore(top, items[0]);
+  const anchor = items[0].closest('[data-tree]') || items[0];
+  anchor.parentNode.insertBefore(top, anchor);
   paintSel();
 }
 
@@ -237,8 +235,28 @@ function bulkIncassoForm(cfg, ids) {
     } }]
   });
 }
+/** Assegna un anticipo disponibile ai compensi selezionati (dal più vecchio). */
+async function bulkAnticipoForm(cfg, ids) {
+  const by = cfg.table === 'Attivita' ? 'attivita' : 'compensi';
+  let r; try { r = await call('list', { table: 'Anticipi', filters: { aperti: true } }); } catch (e) { return; }
+  if (!r.rows.length) { toast('Non ci sono anticipi disponibili: registrali dalla scheda del committente', 'err'); return; }
+  openModal({
+    title: 'Usa un anticipo su ' + ids.length + ' ' + (ids.length === 1 ? cfg.noun : cfg.nouns), sticky: true,
+    body: '<div class="notice">L\'anticipo viene assegnato ai compensi <b>maturati</b> selezionati, dal più vecchio, finché copre. Se è già fatturato, le quote risultano fatturate e incassate; altrimenti solo incassate.</div><div class="form">' +
+      fSelect('anticipo_id', 'Anticipo', r.rows.map((a) => [a.id, dIt(a.data) + ' · ' + nSog(a.committente_id) + (a.cliente_id ? ' / ' + nSog(a.cliente_id) : '') + ' · disponibile ' + eur(a._u.residuo)]), r.rows[0].id, { cls: 'full' }) + '</div>',
+    actions: [{ label: 'Annulla', onClick: (m) => m.close() }, { label: 'Assegna', cls: 'primary', onClick: async (m) => {
+      const f = readForm(m.body); let x;
+      try { x = await call('bulkAlloca', { ids, by, anticipo_id: f.anticipo_id }, { silent: true }); }
+      catch (e) { toast(e.message, 'err'); if (e.details && e.details.length) problemList('Compensi saltati', e.details); return; }
+      m.close();
+      if (x.saltati.length) problemList(x.assegnati + ' compensi coperti · ' + x.saltati.length + ' saltati', x.saltati);
+      bulkDone(cfg, 'Assegnati ' + eur(x.importo) + ' a ' + x.assegnati + ' compensi');
+    } }]
+  });
+}
 const COMPENSO_ACTIONS = (cfg) => [
   { label: '🧾 Emetti fattura', run: (ids) => bulkFatturaForm(cfg, ids) },
-  { label: '💶 Registra incasso', run: (ids) => bulkIncassoForm(cfg, ids) }
+  { label: '💶 Registra incasso', run: (ids) => bulkIncassoForm(cfg, ids) },
+  { label: '💼 Usa anticipo', run: (ids) => bulkAnticipoForm(cfg, ids) }
 ];
 </script>

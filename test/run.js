@@ -563,6 +563,91 @@ section('Operazioni in blocco');
 }
 
 // ------------------------------------------------------------------------------------
+section('Anticipi, colori delle categorie, indirizzi, migrazioni');
+{
+  const e = fresh();
+  e.state.now = Date.parse('2026-10-14T09:00:00Z');
+  const sil = mk.sog(e, 'Silvio (committente)', { ruoli: 'committente' });
+  const voss = mk.sog(e, 'Voss', { committente_predefinito_id: sil.id });
+  const cosma = mk.sog(e, 'Cosma', { committente_predefinito_id: sil.id });
+  const srv = mk.srv(e, 'Consulenza', 'oraria', 100, { codice: 'C1' });
+  const mkAct = (data, cli, min) => saveAtt(e, { data, durata_min: min, cliente_id: cli.id, servizio_id: srv.id });
+  const aC = mkAct('2026-04-01', cosma, 60);            // 100 € Cosma (più vecchio)
+  const a1 = mkAct('2026-06-26', voss, 120);            // 200 €
+  const a2 = mkAct('2026-06-29', voss, 120);            // 200 €
+  const a3 = mkAct('2026-07-06', voss, 60);             // 100 €
+  const comps = () => e.ok('list', { table: 'Compensi' }).rows;
+  const cOf = (a) => comps().find((c) => c.attivita_id === a.id);
+  let ant;
+  test('anticipo: creazione con validazioni (importo > 0, metodo dell\'elenco, committente obbligatorio)', () => {
+    assert.ok(lastErr(e, 'save', { table: 'Anticipi', record: { committente_id: sil.id, importo: 0, metodo: 'bonifico', data: '2026-08-24' } }).message.includes('≥'));
+    assert.ok(lastErr(e, 'save', { table: 'Anticipi', record: { importo: 100, metodo: 'bonifico', data: '2026-08-24' } }).message.includes('committente'));
+    assert.ok(lastErr(e, 'save', { table: 'Anticipi', record: { committente_id: sil.id, importo: 100, metodo: 'assegno', data: '2026-08-24' } }).message.includes('Valore non ammesso'));
+    ant = e.ok('save', { table: 'Anticipi', record: { committente_id: sil.id, cliente_id: voss.id, importo: 450, metodo: 'bonifico', data: '2026-08-24', fattura_data: '2026-08-24', fattura_numero: 'AC1' } });
+    const l = e.ok('list', { table: 'Anticipi', filters: { aperti: true } }).rows; assert.strictEqual(l[0]._u.residuo, 450);
+    assert.strictEqual(e.ok('report', { filters: { periodo: 'tutto' } }).totali.anticipi_residuo, 450);
+  });
+  test('assegnazione: compensi più vecchi del cliente indicato, quota parziale sull\'ultimo, fattura e incasso contati', () => {
+    const r = e.ok('anticipoAlloca', { anticipo_id: ant.id });
+    assert.strictEqual(r.assegnati, 3); assert.strictEqual(r.importo, 450); assert.strictEqual(r.residuo, 0);
+    assert.deepStrictEqual(r.dettaglio.map((x) => x.quota), [200, 200, 50]);
+    const c1 = cOf(a1)._v, c3 = cOf(a3)._v;
+    assert.strictEqual(c1.stage, 'incassato'); assert.strictEqual(c1.documentato, 200);
+    assert.strictEqual(c3.incassato, 50); assert.strictEqual(c3.stato_incasso, 'parziale'); assert.strictEqual(c3.documentato, 50);
+    assert.strictEqual(cOf(aC)._v.incassato, 0, 'non è di Voss: non toccato');
+    const pays = e.run(`readTable_('Pagamenti')`); assert.ok(pays.every((p) => p.anticipo_id === ant.id && p.data === '2026-08-24' && p.metodo === 'bonifico'));
+    const docs = e.run(`readTable_('Documenti')`); assert.ok(docs.length === 3 && docs.every((d) => d.numero === 'AC1' && d.data === '2026-08-24' && d.stato === 'emesso'));
+    assert.strictEqual(e.ok('list', { table: 'Anticipi' }).rows[0]._u.residuo, 0);
+    assert.strictEqual(e.ok('report', { filters: { periodo: 'tutto' } }).totali.anticipi_residuo, 0);
+    assert.strictEqual(lastErr(e, 'anticipoAlloca', { anticipo_id: ant.id }).code, 'VALIDAZIONE', 'già assegnato per intero');
+  });
+  test('un anticipo assegnato non si elimina; l\'importo non scende sotto il già assegnato; «annulla assegnazioni» ripristina tutto', () => {
+    assert.strictEqual(lastErr(e, 'remove', { table: 'Anticipi', id: ant.id }).code, 'VINCOLO');
+    const cur = e.ok('get', { table: 'Anticipi', id: ant.id });
+    assert.strictEqual(cur.assegnazioni.length, 3);
+    assert.ok(lastErr(e, 'save', { table: 'Anticipi', record: Object.assign({}, cur.record, { importo: 300 }) }).message.includes('già stato assegnato'));
+    const r = e.ok('anticipoRilascia', { id: ant.id }); assert.deepStrictEqual([r.pagamenti, r.documenti], [3, 3]);
+    assert.strictEqual(cOf(a1)._v.stage, 'maturato'); assert.strictEqual(cOf(a1)._v.documentato, 0);
+    assert.strictEqual(e.ok('list', { table: 'Anticipi' }).rows[0]._u.residuo, 450);
+  });
+  test('assegnazione a compensi scelti (da attività) e anticipo non fatturato: solo incasso', () => {
+    const a2n = e.ok('save', { table: 'Anticipi', record: { committente_id: sil.id, importo: 1000, metodo: 'contanti', data: '2026-09-01' } });
+    const r = e.ok('bulkAlloca', { ids: [aC.id, a1.id], by: 'attivita', anticipo_id: a2n.id });
+    assert.strictEqual(r.assegnati, 2); assert.strictEqual(r.importo, 300);
+    assert.strictEqual(cOf(aC)._v.stage, 'incassato'); assert.strictEqual(cOf(aC)._v.documentato, 0, 'anticipo non fatturato: nessun documento');
+    assert.strictEqual(e.ok('list', { table: 'Anticipi', filters: { aperti: true } }).rows.find((a) => a.id === a2n.id)._u.residuo, 700);
+  });
+  test('committente con anticipi non eliminabile; backup JSON include gli anticipi e si ripristina', () => {
+    assert.strictEqual(lastErr(e, 'remove', { table: 'Soggetti', id: sil.id }).code, 'VINCOLO');
+    const b = JSON.parse(e.ok('exportJson').text); assert.strictEqual(b.conteggi.Anticipi, 2);
+    const f = fresh(); const p = f.ok('jsonCommit', { text: JSON.stringify(b) });
+    assert.strictEqual(p.esito, 'completata'); assert.strictEqual(f.ok('list', { table: 'Anticipi' }).rows.length, 2);
+    assert.deepStrictEqual(f.ok('report', { filters: { periodo: 'tutto' } }).totali, e.ok('report', { filters: { periodo: 'tutto' } }).totali);
+  });
+  test('colori delle categorie: dieci tinte predefinite, validazione del formato', () => {
+    const c = JSON.parse(e.run('readSettings_()').colori_categorie);
+    assert.strictEqual(Object.keys(c).length, 10); assert.strictEqual(new Set(Object.values(c)).size, 10, 'tutte diverse');
+    e.ok('saveSettings', { values: { colori_categorie: JSON.stringify(Object.assign({}, c, { nuova: '#112233' })) } });
+    assert.strictEqual(JSON.parse(e.run('readSettings_()').colori_categorie).nuova, '#112233');
+    assert.strictEqual(lastErr(e, 'saveSettings', { values: { colori_categorie: JSON.stringify({ x: 'rosso' }) } }).code, 'VALIDAZIONE');
+  });
+  test('indirizzo del cliente: campi salvati e rilasciati', () => {
+    const s = e.ok('save', { table: 'Soggetti', record: { nome: 'Con indirizzo', indirizzo: 'Via Roma 1', cap: '20121', citta: 'Milano', provincia: 'MI' } });
+    const got = e.ok('list', { table: 'Soggetti', filters: { q: 'con indirizzo' } }).rows[0];
+    assert.deepStrictEqual([got.indirizzo, got.cap, got.citta, got.provincia], ['Via Roma 1', '20121', 'Milano', 'MI']);
+  });
+  test('migrazione: categoria di spesa «carburante» → «energia» (impostazioni e spese), idempotente', () => {
+    const f = fresh();
+    f.run(`(function(){ var sh = sheet_(SETTINGS_SHEET); var v = sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues(); for (var i = 0; i < v.length; i++) if (v[i][0] === 'categorie_spesa') sh.getRange(i + 2, 2).setValue('trasferta,carburante,pedaggio'); })()`);
+    f.ok('save', { table: 'Spese', record: { data: '2026-10-12', descrizione: 'Pieno', categoria: 'carburante', costo_effettivo: 6 } });
+    const r = f.ok('setup'); assert.ok(r.log.some((x) => x.includes('energia')));
+    assert.strictEqual(f.run('readSettings_()').categorie_spesa, 'trasferta,energia,pedaggio');
+    assert.strictEqual(f.ok('list', { table: 'Spese' }).rows[0].categoria, 'energia');
+    assert.ok(f.ok('setup').log[0].includes('già a posto'), 'seconda esecuzione: nessuna modifica');
+  });
+}
+
+// ------------------------------------------------------------------------------------
 section('Timer: cronometro e countdown');
 {
   const e = fresh();

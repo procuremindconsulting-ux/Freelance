@@ -131,7 +131,7 @@ function allData_() {
   return {
     attivita: readTable_('Attivita'), compensi: readTable_('Compensi'), documenti: readTable_('Documenti'),
     pagamenti: readTable_('Pagamenti'), spese: readTable_('Spese'), opportunita: readTable_('Opportunita'),
-    soggetti: readTable_('Soggetti'), servizi: readTable_('Servizi')
+    soggetti: readTable_('Soggetti'), servizi: readTable_('Servizi'), anticipi: readTable_('Anticipi')
   };
 }
 
@@ -405,7 +405,8 @@ function removeRecord_(table, id) {
       var n = countRefs_('Attivita', 'cliente_id', id) + countRefs_('Attivita', 'committente_id', id) + countRefs_('Opportunita', 'cliente_id', id) +
         countRefs_('Opportunita', 'committente_id', id) + countRefs_('Compensi', 'committente_id', id) + countRefs_('Pagamenti', 'pagatore_id', id) +
         countRefs_('Spese', 'committente_id', id) + countRefs_('Documenti', 'committente_id', id) + countRefs_('Soggetti', 'committente_predefinito_id', id) +
-        countRefs_('Servizi', 'committente_predefinito_id', id);
+        countRefs_('Servizi', 'committente_predefinito_id', id) +
+        countRefs_('Anticipi', 'committente_id', id) + countRefs_('Anticipi', 'cliente_id', id) + countRefs_('Anticipi', 'pagatore_id', id);
       if (n) block('Il soggetto è usato in ' + n + ' registrazioni: non può essere eliminato. Impostalo come «non attivo».');
       break;
     }
@@ -443,10 +444,90 @@ function removeRecord_(table, id) {
       }
       break;
     }
+    case 'Anticipi': {
+      if (countRefs_('Pagamenti', 'anticipo_id', id)) block('L\'anticipo è stato assegnato a dei compensi: usa «Annulla assegnazioni» prima di eliminarlo.');
+      break;
+    }
     case 'Documenti': case 'Pagamenti': case 'Spese': break;
     default: block('Eliminazione non consentita per questa tabella.');
   }
   deleteRecord_(table, id);
   if (table === 'Documenti') refreshCompensoDerived_(rec.compenso_id);
   return { id: id };
+}
+
+// ---------- anticipi ----------
+
+function saveAnticipo_(input, dry) {
+  return saveGeneric_('Anticipi', input, {
+    before: function (m, ex) {
+      if (!m.data) m.data = todayRome_();
+      if (ex) {
+        var usato = sumField_(readTable_('Pagamenti').filter(function (p) { return p.anticipo_id === ex.id; }), 'importo');
+        if (num_(m.importo) + 0.004 < usato) throw new AppError('VALIDAZIONE', 'L\'importo non può essere inferiore a quanto è già stato assegnato ai compensi (' + usato.toFixed(2).replace('.', ',') + ' €).');
+      }
+      return m;
+    }
+  }, dry);
+}
+
+function anticipoUsato_(id) {
+  return sumField_(readTable_('Pagamenti').filter(function (p) { return p.anticipo_id === id; }), 'importo');
+}
+
+/**
+ * Assegna un anticipo ai compensi: per ogni compenso maturato con residuo, più vecchi prima, registra un pagamento
+ * (con la data dell'anticipo) e, se l'anticipo è già fatturato e il compenso prevede fattura, il documento corrispondente.
+ * p: {anticipo_id, compenso_ids?}. Senza compenso_ids: tutti i compensi maturati del committente (e del cliente, se indicato).
+ */
+function anticipoAlloca_(p) {
+  var an = findById_('Anticipi', p.anticipo_id);
+  if (!an) throw new AppError('NON_TROVATO', 'Anticipo non trovato');
+  var ctx = buildCtx_(allData_(), readSettings_());
+  var disponibile = anticipoView_(an, ctx).residuo;
+  if (disponibile <= 0) throw new AppError('VALIDAZIONE', 'Questo anticipo è già stato assegnato per intero.');
+  var comps;
+  if (p.compenso_ids && p.compenso_ids.length) {
+    var byId = indexBy_(readTable_('Compensi'), 'id');
+    comps = p.compenso_ids.map(function (i) { return byId[i]; }).filter(Boolean);
+  } else {
+    comps = readTable_('Compensi').filter(function (c) {
+      var v = compensoView_(c, ctx);
+      return c.committente_id === an.committente_id && (!an.cliente_id || v.cliente_id === an.cliente_id);
+    });
+  }
+  comps.sort(function (a, b) { return (a.data_maturazione + a.creato_il) < (b.data_maturazione + b.creato_il) ? -1 : 1; });
+  var fatturato = !isBlank_(an.fattura_data), plan = [], saltati = [], resto = disponibile;
+  comps.forEach(function (c) {
+    if (resto <= 0.004) return;
+    var v = compensoView_(c, ctx), label = bulkLabel_('Compensi', c);
+    if (!v.maturato) { saltati.push({ label: label, messaggio: 'previsto: non ancora maturato' }); return; }
+    if (v.residuo <= 0) { saltati.push({ label: label, messaggio: 'già incassato per intero' }); return; }
+    var quota = round2_(Math.min(v.residuo, resto));
+    resto = round2_(resto - quota);
+    var item = { compenso: c, label: label, quota: quota,
+      pagamento: { compenso_id: c.id, data: an.data, importo: quota, metodo: an.metodo, pagatore_id: an.pagatore_id || '', note: 'Da anticipo', anticipo_id: an.id } };
+    if (fatturato && v.fattura === 'si' && v.da_documentare > 0) {
+      item.documento = { compenso_id: c.id, tipo: 'fattura', numero: an.fattura_numero || '', data: an.fattura_data, importo: round2_(Math.min(v.da_documentare, quota)), stato: 'emesso', note: 'Anticipo fatturato', anticipo_id: an.id };
+    }
+    plan.push(item);
+  });
+  if (!plan.length) throw new AppError('VALIDAZIONE', 'Nessun compenso a cui assegnare l\'anticipo (maturati e non ancora incassati).', saltati);
+  plan.forEach(function (it) { savePagamento_(it.pagamento, true); if (it.documento) saveDocumento_(it.documento, true); });
+  plan.forEach(function (it) { savePagamento_(it.pagamento, false); if (it.documento) saveDocumento_(it.documento, false); });
+  return { assegnati: plan.length, importo: round2_(disponibile - resto), residuo: resto, saltati: saltati,
+    dettaglio: plan.map(function (it) { return { label: it.label, quota: it.quota, fatturata: !!it.documento }; }) };
+}
+
+/** Annulla tutte le assegnazioni di un anticipo (pagamenti e documenti generati). */
+function anticipoRilascia_(id) {
+  var an = findById_('Anticipi', id);
+  if (!an) throw new AppError('NON_TROVATO', 'Anticipo non trovato');
+  var pay = readTable_('Pagamenti').filter(function (p) { return p.anticipo_id === id; });
+  var docs = readTable_('Documenti').filter(function (d) { return d.anticipo_id === id; });
+  var comps = {};
+  pay.forEach(function (p) { comps[p.compenso_id] = true; deleteRecord_('Pagamenti', p.id); });
+  docs.forEach(function (d) { comps[d.compenso_id] = true; deleteRecord_('Documenti', d.id); });
+  Object.keys(comps).forEach(function (c) { refreshCompensoDerived_(c); });
+  return { pagamenti: pay.length, documenti: docs.length };
 }

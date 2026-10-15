@@ -22,7 +22,7 @@ src/                    ← tutto il codice da caricare su Apps Script
   ImportExport.gs         import CSV (anteprima→conferma), export CSV, backup/ripristino JSON
   Api.gs                  doGet, controllo accessi, dispatcher api(), dashboard e report
   Index.html, Styles.html, App.html, ViewsA/B/C.html, Boot.html   interfaccia
-test/run.js             95 test automatici della logica server (Node)
+test/run.js             103 test automatici della logica server (Node)
 dev/                    simulatore di Apps Script + server locale + prova UI in Chromium
 docs/screens/           schermate dal simulatore locale
 TESTS.md                checklist di collaudo (cosa è verificato e cosa va provato su Google)
@@ -63,7 +63,7 @@ clasp push
 2. Alla richiesta di autorizzazione: *Verifica autorizzazioni* → scegli il tuo account → *Avanzate* → *Vai a Freelance Tracker (non sicuro)* → **Consenti**.
    (L'avviso compare perché lo script è tuo e non è stato verificato da Google: è normale per uso personale.)
 3. Al termine, nel registro di esecuzione trovi il link al foglio. La funzione:
-   - crea i fogli `Impostazioni`, `Soggetti`, `Servizi`, `Opportunita`, `Attivita`, `Compensi`, `Documenti`, `Pagamenti`, `Spese`, `Timer`, `ImportLog` e il foglio `Riepilogo` (formule);
+   - crea i fogli `Impostazioni`, `Soggetti`, `Servizi`, `Opportunita`, `Attivita`, `Compensi`, `Documenti`, `Pagamenti`, `Anticipi`, `Spese`, `Timer`, `ImportLog` e il foglio `Riepilogo` (formule);
    - scrive intestazioni, formati, convalide e le impostazioni predefinite;
    - rimuove il foglio vuoto `Foglio1` **solo se è davvero vuoto**;
    - è **idempotente**: rilanciandola non duplica fogli né righe e non tocca i dati (aggiunge solo ciò che manca, comprese eventuali colonne nuove di versioni future).
@@ -104,7 +104,11 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Servizi e tariffe** | Il **catalogo dei prodotti**: codice, categoria (gestibile), oraria / giornaliera / importo fisso / senza compenso diretto, arrotondamento, trattamento fiscale. Attività, opportunità e compensi si scelgono da qui: niente titoli scritti a mano. |
 | **Opportunità commerciali** | Attività e spese si accumulano; il compenso lo inserisci tu quando lo conosci. |
 | **Compensi, documenti e pagamenti** | Non si inserisce nulla: l'elenco si compila dalle attività e i compensi si spostano tra i «serbatoi» **Previsto → Maturato → Documentato → Incassato**. Dentro ogni compenso emetti la fattura e registri gli incassi (parziali/multipli, metodo e pagatore). |
-| **Spese e trasferte** | Costo effettivo (facoltativo), importo addebitato, importo riconosciuto: tre dati distinti. |
+| **Costi (spese)** | Solo il costo vivo (importo sostenuto), contato a prescindere dalla fatturazione. Indicatore di costi particolari; l'eventuale addebito al cliente si gestisce come attività/compenso. |
+| **Clienti e committenti** | Vista ad albero (predefinita: committenti con i clienti sotto), elenco con spunte di ruolo e committente abituale, «Luoghi» con indirizzo e tasti Condividi / Copia indirizzo (un solo indirizzo per soggetto). |
+| **Anticipi** | Importo ricevuto dal committente prima dell'incasso; si assegna ai compensi più vecchi (pagamento + documento se già fatturato) e si può annullare l'assegnazione. |
+| **Colori** | 10 colori predefiniti legati alla categoria dell'attività, modificabili in Impostazioni. |
+| **Barre di avanzamento** | Compensi, attività e opportunità mostrano il percorso a blocchi. Invio in una maschera = Salva. |
 | **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
 | **Importazione ed esportazione** | Inizializzazione, import CSV, export CSV, backup/ripristino JSON, registro importazioni. |
 | **Selezione multipla** | In ogni elenco (attività, clienti, servizi, opportunità, compensi, spese) «☑ Seleziona» permette di scegliere più elementi e: **modificare in blocco** con la stessa maschera di inserimento (ogni campo ha «Modifica», che si spunta da solo quando lo tocchi), **eliminare**, e per attività/compensi **emettere fattura** o **registrare incasso** su tutti. La modifica in blocco valida tutto prima: se un elemento non è valido non cambia nulla. |
@@ -164,7 +168,8 @@ Ogni foglio ha una riga di intestazione stabile e ID generati dal sistema (`SOG-
 | `Compensi` | compensi maturati/previsti, collegati ad attività e/o opportunità, parametri fiscali |
 | `Documenti` | fatture/ricevute collegate ai compensi (conta solo lo stato «emesso») |
 | `Pagamenti` | incassi parziali/multipli con metodo e pagatore effettivo |
-| `Spese` | costo effettivo, importo addebitato, importo riconosciuto, collegamenti |
+| `Spese` | data, descrizione, categoria, importo sostenuto, collegamenti |
+| `Anticipi` | committente, cliente, data, importo, metodo, fattura, note |
 | `Timer` | stato persistente dei timer |
 | `ImportLog` | registro delle importazioni |
 | `Riepilogo` | formule di controllo (database vuoto → zeri, nessun errore) |
@@ -188,7 +193,7 @@ Per aggiungere un campo in futuro: aggiungi la colonna in `Schema.gs`, ricarica 
 ## 7. Sviluppo e collaudo locale
 
 ```bash
-npm test                 # 95 test della logica server sul simulatore in memoria
+npm test                 # 103 test della logica server sul simulatore in memoria
 npm run test:ui          # prova dell'interfaccia in Chromium (mobile + desktop)  [richiede Playwright globale]
 npm run dev              # http://localhost:8787 con dati di esempio (solo simulatore)
 ```

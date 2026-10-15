@@ -4,7 +4,7 @@
 
 Legenda: ✅ verificato col simulatore · 🔶 da verificare su Google · ➖ non applicabile
 
-## Verifiche automatiche (`npm test` → 95 ok · `npm run test:ui` → 27 ok)
+## Verifiche automatiche (`npm test` → 103 ok · `npm run test:ui` → 28 ok)
 
 | # | Punto richiesto (sez. 17 del prompt) | Stato | Dove |
 |---|---|---|---|

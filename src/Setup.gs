@@ -67,6 +67,9 @@ function inizializzaDatabase() {
   // 3. Riepilogo con formule
   buildSummarySheet_(ss, log);
 
+  // 3b. Migrazioni dati (idempotenti)
+  migrateData_(ss, log);
+
   // 4. Rimuove il foglio vuoto predefinito, se presente e davvero vuoto
   ['Foglio1', 'Sheet1'].forEach(function (n) {
     var d = ss.getSheetByName(n);
@@ -90,6 +93,29 @@ function inizializzaDatabase() {
 function ensureCols_(sh, n) {
   var mc = sh.getMaxColumns();
   if (n > mc) sh.insertColumnsAfter(mc, n - mc);
+}
+
+/** Migrazioni idempotenti: categoria di spesa «carburante» → «energia». */
+function migrateData_(ss, log) {
+  var st = ss.getSheetByName(SETTINGS_SHEET), lr = st.getLastRow();
+  if (lr >= 2) {
+    var rows = st.getRange(2, 1, lr - 1, 2).getValues();
+    for (var i = 0; i < rows.length; i++) {
+      if (rows[i][0] !== 'categorie_spesa') continue;
+      var list = String(rows[i][1]).split(',').map(function (x) { return x.trim(); }).filter(Boolean);
+      var has = list.some(function (x) { return lower_(x) === 'carburante'; });
+      if (has) {
+        var next = [];
+        list.forEach(function (x) { if (lower_(x) === 'carburante') { if (!list.some(function (y) { return lower_(y) === 'energia'; })) next.push('energia'); } else next.push(x); });
+        st.getRange(i + 2, 2).setValue(next.join(','));
+        log.push('Categoria di spesa «carburante» sostituita con «energia»');
+      }
+    }
+  }
+  resetCache_();
+  var n = 0;
+  readTable_('Spese').forEach(function (s) { if (lower_(s.categoria) === 'carburante') { s.categoria = 'energia'; updateRecord_('Spese', s); n++; } });
+  if (n) log.push('Spese con categoria «carburante» aggiornate a «energia»: ' + n);
 }
 
 function styleHeader_(sh, n) {

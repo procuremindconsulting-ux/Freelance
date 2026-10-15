@@ -59,7 +59,10 @@ var HANDLERS = {
   bulkUpdate: W_(function (p) { return bulkUpdate_(p.table, p.ids, p.changes); }),
   bulkRemove: W_(function (p) { return bulkRemove_(p.table, p.ids); }),
   bulkIncasso: W_(function (p) { return bulkIncasso_(p); }),
+  anticipoAlloca: W_(function (p) { return anticipoAlloca_(p); }),
+  anticipoRilascia: W_(function (p) { return anticipoRilascia_(p.id); }),
   bulkFattura: W_(function (p) { return bulkFattura_(p); }),
+  bulkAlloca: W_(function (p) { return bulkAlloca_(p); }),
   saveSettings: W_(function (p) { return saveSettings_(p.values || {}); }),
   dashboard: function (p) { return dashboard_(p.filters || {}); },
   report: function (p) { return report_(p.filters || {}, p.gran); },
@@ -108,6 +111,7 @@ function save_(table, rec) {
     case 'Documenti': out = saveDocumento_(rec); break;
     case 'Pagamenti': out = savePagamento_(rec); break;
     case 'Spese': out = saveSpesa_(rec); break;
+    case 'Anticipi': out = saveAnticipo_(rec); break;
     default: throw new AppError('TABELLA', 'Scrittura non consentita su ' + table);
   }
   return out;
@@ -138,6 +142,17 @@ function validateRegimi_(text, errors) {
   return errors.length > n0 ? null : JSON.stringify(out);
 }
 
+/** Colori delle categorie: oggetto {categoria: '#rrggbb'}. */
+function validateColors_(text, errors) {
+  var o;
+  try { o = JSON.parse(text); } catch (e) { errors.push('Colori delle categorie: formato non valido'); return null; }
+  if (!o || typeof o !== 'object' || Array.isArray(o)) { errors.push('Colori delle categorie: formato non valido'); return null; }
+  var out = {}, bad = false;
+  Object.keys(o).forEach(function (k) { if (/^#[0-9a-fA-F]{6}$/.test(String(o[k]))) out[k] = String(o[k]).toLowerCase(); else bad = true; });
+  if (bad) { errors.push('Colori delle categorie: ogni colore deve essere del tipo #rrggbb'); return null; }
+  return JSON.stringify(out);
+}
+
 function saveSettings_(values) {
   var sh = sheet_(SETTINGS_SHEET), lr = sh.getLastRow();
   var cur = lr >= 2 ? sh.getRange(2, 1, lr - 1, 3).getValues() : [];
@@ -151,6 +166,7 @@ function saveSettings_(values) {
     if (d[3] === 'int' || d[3] === 'int0') { var i = toNumber_(v); if (i === null || isNaN(i) || i < (d[3] === 'int' ? 1 : 0)) errors.push(k + ': numero intero non valido'); else v = String(Math.round(i)); }
     if (d[3] === 'list' && !v) errors.push(k + ': l\'elenco non può essere vuoto');
     if (d[3] === 'regimi') { var rg = validateRegimi_(v, errors); if (rg) v = rg; }
+    if (d[3] === 'colors') { var cl = validateColors_(v, errors); if (cl) v = cl; }
     values[k] = v;
   });
   failIf_(errors);
@@ -227,6 +243,13 @@ function list_(table, f) {
       if (table === 'Opportunita') sortDesc_(rows, function (r) { return r.data_apertura; });
       return { rows: rows };
     }
+    case 'Anticipi': {
+      var d3 = allData_(), ctx3 = buildCtx_(d3, readSettings_());
+      rows = d3.anticipi.filter(function (a) { return (!f.committente_id || a.committente_id === f.committente_id) && (!f.cliente_id || a.cliente_id === f.cliente_id); })
+        .map(function (a) { return Object.assign({}, a, { _u: anticipoView_(a, ctx3) }); });
+      if (f.aperti) rows = rows.filter(function (a) { return a._u.residuo > 0; });
+      return { rows: sortDesc_(rows, function (a) { return a.data + a.creato_il; }) };
+    }
     case 'ImportLog': {
       rows = sortDesc_(readTable_('ImportLog').slice(), function (r) { return r.data_ora; }).slice(0, 15);
       return { rows: rows };
@@ -249,6 +272,11 @@ function get_(table, id) {
       attivita: sortDesc_(data.attivita.filter(function (a) { return a.opportunita_id === id; }), function (a) { return a.data; }),
       spese: sortDesc_(data.spese.filter(function (s) { return s.opportunita_id === id || (ctx.attById[s.attivita_id] && ctx.attById[s.attivita_id].opportunita_id === id); }), function (s) { return s.data; }),
       compensi: data.compensi.filter(function (c) { return compensoView_(c, ctx).opportunita_id === id; }).map(function (c) { return Object.assign({}, c, { _v: compensoView_(c, ctx) }); }) };
+  }
+  if (table === 'Anticipi') {
+    var an = rec, pays = data.pagamenti.filter(function (p) { return p.anticipo_id === id; });
+    return { record: rec, _u: anticipoView_(an, ctx),
+      assegnazioni: pays.map(function (p) { var c = ctx.attById[(findById_('Compensi', p.compenso_id) || {}).attivita_id]; var cc = findById_('Compensi', p.compenso_id) || {}; return { pagamento_id: p.id, compenso_id: p.compenso_id, importo: p.importo, data: p.data, descrizione: cc.descrizione || '', data_compenso: cc.data_maturazione || '' }; }) };
   }
   if (table === 'Attivita') {
     var compByAtt = {};

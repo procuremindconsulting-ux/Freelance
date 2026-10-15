@@ -27,7 +27,14 @@
       busy(true);
       const b = await api('bootstrap');
       S.boot = b;
-      if (!b.initialized) { showSetup(b); return; }
+      if (!b.initialized) {
+        // aggiornamento: il database esiste già (c'è «Impostazioni») ma mancano fogli o colonne nuovi → li aggiunge da solo (operazione sicura e idempotente)
+        if (!S.autoSetup && (b.problems || []).length && !(b.problems || []).some((x) => x.indexOf('«Impostazioni»') >= 0)) {
+          S.autoSetup = true;
+          try { await api('setup'); busy(false); return start(); } catch (e) { /* mostra la schermata manuale */ }
+        }
+        showSetup(b); return;
+      }
       setRefs(b); setTimerState(b.timer); tickChip();
       const h = (location.hash || '').replace('#', '');
       S.view = VIEWS[h] ? h : 'dashboard';

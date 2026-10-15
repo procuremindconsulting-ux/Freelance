@@ -109,6 +109,12 @@ function bulkCompensi_(ids, by) {
 
 function bulkCtx_() { return buildCtx_(allData_(), readSettings_()); }
 
+/** Assegna un anticipo ai compensi selezionati (o alle attività selezionate), dal più vecchio. */
+function bulkAlloca_(p) {
+  var comps = bulkCompensi_(p.ids, p.by);
+  return anticipoAlloca_({ anticipo_id: p.anticipo_id, compenso_ids: comps.map(function (c) { return c.id; }) });
+}
+
 /** Registra un incasso pari al residuo su ogni compenso maturato non ancora pagato per intero. */
 function bulkIncasso_(p) {
   var comps = bulkCompensi_(p.ids, p.by), ctx = bulkCtx_();

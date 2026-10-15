@@ -27,6 +27,7 @@ var TABLES = {
       C_('nome', 'text', { req: true }),
       C_('tipo', 'enum', { en: ['persona', 'azienda', 'altro'], def: 'persona' }),
       C_('email', 'text'), C_('telefono', 'text'), C_('note', 'text'),
+      C_('indirizzo', 'text'), C_('cap', 'text'), C_('citta', 'text'), C_('provincia', 'text'),
       C_('ruoli', 'text'), // elenco separato da virgole: cliente,committente,pagatore
       C_('committente_predefinito_id', 'ref', { ref: 'Soggetti' }),
       C_('attivo', 'enum', { en: SI_NO, def: 'si' })].concat(SYS_COLS())
@@ -106,6 +107,18 @@ var TABLES = {
       C_('ritenuta_pct', 'num', { min: 0 }),
       C_('note', 'text')].concat(SYS_COLS())
   },
+  Anticipi: {
+    prefix: 'ANT', label: 'Anticipi',
+    cols: [C_('id', 'text', { sys: true }),
+      C_('committente_id', 'ref', { ref: 'Soggetti', req: true }),
+      C_('cliente_id', 'ref', { ref: 'Soggetti' }), // facoltativo: limita l'assegnazione ai compensi di questo cliente
+      C_('data', 'date', { req: true }),
+      C_('importo', 'num', { req: true, fmt: 'money', min: 0.01 }),
+      C_('metodo', 'enum', { req: true, enS: 'metodi_pagamento' }),
+      C_('pagatore_id', 'ref', { ref: 'Soggetti' }),
+      C_('fattura_numero', 'text'), C_('fattura_data', 'date'), // se compilata: anticipo già fatturato
+      C_('note', 'text')].concat(SYS_COLS())
+  },
   Documenti: {
     prefix: 'DOC', label: 'Documenti',
     cols: [C_('id', 'text', { sys: true }),
@@ -116,7 +129,8 @@ var TABLES = {
       C_('data', 'date', { req: true }),
       C_('importo', 'num', { req: true, fmt: 'money', min: 0 }),
       C_('stato', 'enum', { en: ['bozza', 'emesso', 'annullato'], def: 'emesso' }),
-      C_('note', 'text')].concat(SYS_COLS())
+      C_('note', 'text'),
+      C_('anticipo_id', 'ref', { ref: 'Anticipi' })].concat(SYS_COLS())
   },
   Pagamenti: {
     prefix: 'PAG', label: 'Pagamenti',
@@ -126,7 +140,8 @@ var TABLES = {
       C_('importo', 'num', { req: true, fmt: 'money', min: 0.01 }),
       C_('metodo', 'enum', { req: true, enS: 'metodi_pagamento' }),
       C_('pagatore_id', 'ref', { ref: 'Soggetti' }),
-      C_('note', 'text')].concat(SYS_COLS())
+      C_('note', 'text'),
+      C_('anticipo_id', 'ref', { ref: 'Anticipi' })].concat(SYS_COLS())
   },
   Spese: {
     prefix: 'SPE', label: 'Spese',
@@ -167,9 +182,9 @@ var TABLES = {
 };
 
 /** Ordine di creazione/esportazione (rispetta le dipendenze tra tabelle). */
-var TABLE_ORDER = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Documenti', 'Pagamenti', 'Spese', 'Timer', 'ImportLog'];
+var TABLE_ORDER = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Anticipi', 'Documenti', 'Pagamenti', 'Spese', 'Timer', 'ImportLog'];
 /** Tabelle incluse nel backup JSON/ripristino (Timer e ImportLog esclusi). */
-var BACKUP_TABLES = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Documenti', 'Pagamenti', 'Spese'];
+var BACKUP_TABLES = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Anticipi', 'Documenti', 'Pagamenti', 'Spese'];
 
 var SETTINGS_SHEET = 'Impostazioni';
 var SETTINGS_HEADERS = ['chiave', 'valore', 'descrizione'];
@@ -184,7 +199,8 @@ var DEFAULT_SETTINGS = [
   ['ritenuta_pct', '20', 'Ritenuta d\'acconto predefinita (%), applicata solo dove la scegli esplicitamente', 'pct'],
   ['metodi_pagamento', 'contanti,bonifico,PayPal,Satispay,altro', 'Metodi di pagamento (separati da virgola)', 'list'],
   ['categorie_servizio', 'consulenza,ripetizioni,apnea / acque libere,promozione mutualistica,promozione oro,riunioni,amministrazione,formazione,trasferta,altro', 'Categorie di servizio (separate da virgola)', 'list'],
-  ['categorie_spesa', 'trasferta,carburante,pedaggio,treno / mezzi,vitto e alloggio,materiali,altro', 'Categorie di spesa (separate da virgola)', 'list'],
+  ['categorie_spesa', 'trasferta,energia,pedaggio,treno / mezzi,vitto e alloggio,materiali,altro', 'Categorie di spesa (separate da virgola)', 'list'],
+  ['colori_categorie', JSON.stringify({ 'consulenza': '#2563eb', 'ripetizioni': '#65a30d', 'apnea / acque libere': '#0891b2', 'promozione mutualistica': '#7c3aed', 'promozione oro': '#d97706', 'riunioni': '#475569', 'amministrazione': '#92400e', 'formazione': '#db2777', 'trasferta': '#dc2626', 'altro': '#0f766e' }), 'Colore di ogni categoria di servizio (10 tinte)', 'colors'],
   ['regimi_fiscali', JSON.stringify([
     { nome: 'Fattura - regime forfettario', fattura: 'si', accantonamento_pct: 25, ritenuta_pct: null },
     { nome: 'Fattura con ritenuta d\'acconto', fattura: 'si', accantonamento_pct: 0, ritenuta_pct: 20 },

@@ -40,12 +40,9 @@ var IMPORT_SPECS = {
       ['pagatore', false, 'Nome di un soggetto esistente', ''], ['note', false, '', ''], ['id', false, '', '']]
   },
   Spese: {
-    label: 'Spese e trasferte', dedup: 'ID, oppure stessa data + descrizione + importo addebitato + costo effettivo',
-    cols: [['data', true, 'gg/mm/aaaa oppure aaaa-mm-gg', '15/10/2026'], ['descrizione', true, '', 'Trasferta'], ['categoria', false, '', 'trasferta'],
-      ['costo_effettivo', false, 'Facoltativo', ''], ['importo_addebitato', false, 'Quanto richiedi al committente', ''],
-      ['committente', false, 'Nome di un soggetto esistente', ''], ['importo_riconosciuto', false, '', ''],
-      ['stato_riconoscimento', false, 'non_addebitata | da_richiedere | richiesta | riconosciuta | parziale | non_riconosciuta', ''],
-      ['e_trasferta', false, 'si | no', 'no'], ['attivita_id', false, '', ''], ['opportunita', false, 'Nome esistente (oppure opportunita_id)', ''],
+    label: 'Costi (spese)', dedup: 'ID, oppure stessa data + descrizione + importo',
+    cols: [['data', true, 'gg/mm/aaaa oppure aaaa-mm-gg', '15/10/2026'], ['descrizione', true, '', 'Ricarica'], ['categoria', false, '', 'energia'],
+      ['costo_effettivo', false, 'Importo sostenuto (€)', '6,00'], ['attivita_id', false, '', ''], ['opportunita', false, 'Nome esistente (oppure opportunita_id)', ''],
       ['ricevuta_rif', false, '', ''], ['note', false, '', ''], ['id', false, '', '']]
   }
 };

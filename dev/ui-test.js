@@ -70,7 +70,7 @@ async function step(name, fn) {
 
   await step('dashboard con dati: KPI, grafici, tabelle, nessun overflow orizzontale', async () => {
     const txt = await page.textContent('#view');
-    ['Ore oggi', 'Compensi maturati', 'Fatturato (documentato)', 'Da incassare', 'Incassato', 'Spese addebitate', 'Spese effettive inserite'].forEach((k) => assert.ok(txt.includes(k), k));
+    ['Ore oggi', 'Compensi maturati', 'Fatturato (documentato)', 'Da incassare', 'Incassato', 'Costi (spese)', 'Anticipi disponibili'].forEach((k) => assert.ok(txt.includes(k), k));
     assert.ok(await page.locator('svg.chart').count() >= 3, 'grafici');
     assert.ok(await noOverflow());
     await shot('03-dashboard');
@@ -92,7 +92,7 @@ async function step(name, fn) {
     await page.click('.nav button[data-go="menu"]');
     await page.waitForSelector('#view .item');
     const t = await page.textContent('#view');
-    ['Clienti e committenti', 'Servizi e tariffe', 'Opportunità commerciali', 'Spese e trasferte', 'Report', 'Importazione ed esportazione', 'Impostazioni'].forEach((k) => assert.ok(t.includes(k), k));
+    ['Clienti e committenti', 'Servizi e tariffe', 'Opportunità commerciali', 'Costi (spese)', 'Report', 'Importazione ed esportazione', 'Impostazioni'].forEach((k) => assert.ok(t.includes(k), k));
     await shot('04-menu');
   });
 
@@ -283,7 +283,7 @@ async function step(name, fn) {
     await page.click('[data-opp]');
     await page.waitForSelector('#oC');
     const t = await page.textContent('.modal');
-    assert.ok(t.includes('Spese addebitate') && t.includes('Ore effettive') && t.includes('Promozione mutualistica'));
+    assert.ok(t.includes('Costi (spese)') && t.includes('Ore effettive') && t.includes('Promozione mutualistica'));
     await shot('11-opportunita');
     await page.click('#oC');
     await page.waitForSelector('.modal:has-text("Registra compenso")');
@@ -293,17 +293,39 @@ async function step(name, fn) {
     await expectToast('Compenso salvato');
   });
 
-  await step('spese: tre importi distinti nel form', async () => {
+  await step('costi: solo importo sostenuto, senza addebitato/riconosciuto', async () => {
     await page.click('.nav button[data-go="menu"]');
     await page.click('#view [data-go="spese"]');
     await page.waitForSelector('.fab');
     await page.click('.fab');
     const t = await page.textContent('.modal');
-    ['Costo effettivo sostenuto', 'Importo addebitato', 'Importo riconosciuto'].forEach((k) => assert.ok(t.includes(k), k));
+    assert.ok(t.includes('Importo sostenuto'), 'importo sostenuto');
+    ['addebitato', 'riconosciuto'].forEach((k) => assert.ok(!t.toLowerCase().includes(k), k));
     await page.fill('.modal [name="descrizione"]', 'Treno');
-    await page.fill('.modal [name="importo_addebitato"]', '95');
-    await page.click('.modal footer .primary');
-    await expectToast('Spesa salvata');
+    await page.fill('.modal [name="costo_effettivo"]', '95');
+    await page.press('.modal [name="descrizione"]', 'Enter'); // Invio = Salva
+    await expectToast('Costo salvato');
+  });
+
+  await step('clienti: albero di base, elenco, luoghi con indirizzo e tasti Condividi/Copia', async () => {
+    await page.click('.nav button[data-go="menu"]'); await page.click('#view [data-go="soggetti"]');
+    await page.waitForSelector('[data-vista]');
+    assert.ok(await page.locator('[data-tree]').count() === 1, 'albero predefinito');
+    await page.click('[data-vista="elenco"]');
+    await page.waitForSelector('.sogrow');
+    assert.ok(await page.locator('[data-tree]').count() === 0);
+    await page.click('.sogrow >> nth=0');
+    await page.waitForSelector('.modal [name="indirizzo"]');
+    await page.fill('.modal [name="indirizzo"]', 'Via Roma 1');
+    await page.fill('.modal [name="citta"]', 'Milano');
+    await page.press('.modal [name="citta"]', 'Enter'); // Invio = Salva
+    await page.waitForSelector('.modal', { state: 'detached' });
+    await page.click('[data-vista="luoghi"]');
+    await page.waitForSelector('.locrow');
+    const t = await page.textContent('.locrow');
+    assert.ok(t.includes('Via Roma 1') && t.includes('Milano') && t.includes('Condividi') && t.includes('Copia indirizzo'), t);
+    await page.click('[data-vista="albero"]');
+    await page.waitForSelector('[data-tree]');
   });
 
   await step('report: totali e definizioni, nessun overflow', async () => {

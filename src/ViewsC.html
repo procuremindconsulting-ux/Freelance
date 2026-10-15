@@ -25,8 +25,7 @@ VIEWS.report = async function (v, p, token) {
     row('Incassato', eur(t.incassato), 'pagamenti sui compensi del periodo · ricevuti nel periodo: ' + eur(t.incassi_periodo)) + row('Da incassare', eur(t.residuo), 'maturato − incassato') +
     row('Accantonamento gestionale stimato', eur(t.accantonamento), 'percentuale sul lordo: stima interna, non il calcolo ufficiale delle imposte') +
     row('Ritenuta d\'acconto stimata', eur(t.ritenuta_stimata), 'solo sui compensi dove l\'hai attivata') +
-    row('Spese: costo effettivo inserito', eur(t.spese_costo), 'solo dove compilato') + row('Spese: addebitate / riconosciute', eur(t.spese_addebitate) + ' / ' + eur(t.spese_riconosciute), 'ogni spesa è contata una sola volta') +
-    row('Trasferte', t.trasferte.n + ' · addebitate ' + eur(t.trasferte.addebitato), 'costo effettivo ' + eur(t.trasferte.costo) + ' · riconosciuto ' + eur(t.trasferte.riconosciuto)) +
+    row('Costi (spese)', eur(t.spese_costo), 'costi vivi registrati nel periodo') + row('Anticipi disponibili', eur(t.anticipi_residuo), 'ricevuti e non ancora assegnati ai compensi') +
     row('Tariffa oraria effettiva', t.tariffa_eff === null ? '—' : eur(t.tariffa_eff), 'compensi maturati ÷ ore effettive') +
     '</tbody></table></div></div>' +
     '<div class="card"><h3>Ore e compensi (' + esc(rep.gran) + ')</h3>' + barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.min_eff / 60] })), ['Ore effettive'], { gran: rep.gran, fmt: (x) => num1.format(x) + ' h', label: 'Ore' }) +
@@ -139,11 +138,19 @@ VIEWS.impostazioni = async function (v) {
     fInput('durata_giornata_default_min', 'Durata giornata predefinita (min)', s.durata_giornata_default_min, { type: 'number', min: 1, step: 1 }) +
     fArea('metodi_pagamento', 'Metodi di pagamento (separati da virgola)', s.metodi_pagamento, { cls: 'full', rows: 2 }) +
     fArea('categorie_servizio', 'Categorie di servizio (separate da virgola)', s.categorie_servizio, { cls: 'full', rows: 3 }) +
+    '<div class="full"><div class="small muted" style="margin-bottom:6px">Colore di ogni categoria (si vede sulle attività e sui servizi)</div><div id="catColors"></div></div>' +
     fArea('categorie_spesa', 'Categorie di spesa (separate da virgola)', s.categorie_spesa, { cls: 'full', rows: 2 }) +
     '</div></div><div class="row"><button class="btn primary" id="setSave">Salva impostazioni</button></div>' +
     '<div class="card" style="margin-top:12px"><h2>Informazioni</h2><p class="small">Account: <b>' + esc(S.boot.email || 'n.d.') + '</b><br>Fuso orario: Europe/Rome · Valuta: euro<br>Versione schema dati: ' + esc(s.schema_version) + '<br>' + (S.boot.ss_url ? '<a href="' + esc(S.boot.ss_url) + '" target="_blank" rel="noopener">Apri il Google Sheet database</a>' : '') + '</p>' +
     '<p class="small muted">Freelance Tracker è un gestionale personale: non sostituisce la contabilità ufficiale né il commercialista. Le impostazioni fiscali sono tue scelte configurabili e non vengono mai dedotte automaticamente.</p></div>' +
     '<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>';
+  const colors = Object.assign({}, catColorMap());
+  const paintColors = () => {
+    $('#catColors', v).innerHTML = setList('categorie_servizio').map((c) => '<div class="row between" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="t"><span class="dot" style="background:' + esc(colors[c] || catColor(c)) + '"></span>' + esc(c) + '</span><span class="row" role="radiogroup" aria-label="Colore di ' + esc(c) + '">' +
+      CAT_PALETTE.map((col) => '<button type="button" class="swatch ' + ((colors[c] || catColor(c)) === col ? 'on' : '') + '" data-cat="' + esc(c) + '" data-col="' + col + '" style="background:' + col + '" aria-label="' + col + '" aria-pressed="' + ((colors[c] || catColor(c)) === col) + '"></button>').join('') + '</span></div>').join('') || '<div class="muted small">Nessuna categoria.</div>';
+  };
+  paintColors();
+  $('#catColors', v).addEventListener('click', (e) => { const b = e.target.closest('[data-col]'); if (b) { colors[b.dataset.cat] = b.dataset.col; paintColors(); } });
   $('#regList', v).addEventListener('click', (e) => { const d = e.target.closest('[data-regdel]'); if (d) d.closest('.reg-row').remove(); });
   $('#regAdd', v).onclick = () => { $('#regList', v).insertAdjacentHTML('beforeend', regRow({ nome: '', fattura: 'si', accantonamento_pct: 0, ritenuta_pct: null })); };
   $('#setSave', v).onclick = (e) => guard(e.currentTarget, async () => {
@@ -152,8 +159,11 @@ VIEWS.impostazioni = async function (v) {
       const g = (n) => $('[name="' + n + '"]', row);
       return { nome: g('r_nome').value.trim(), fattura: g('r_fattura').checked ? 'si' : 'no', accantonamento_pct: g('r_acc').value === '' ? 0 : Number(g('r_acc').value), ritenuta_pct: g('r_rit').value === '' ? null : Number(g('r_rit').value) };
     }));
+    const cats = String(vals.categorie_servizio || '').split(',').map((x) => x.trim()).filter(Boolean), map = {}, used = new Set();
+    cats.forEach((c, i) => { let col = colors[c] || catColorMap()[c]; if (!col) col = CAT_PALETTE.find((x) => !used.has(x)) || CAT_PALETTE[i % CAT_PALETTE.length]; map[c] = col; used.add(col); });
+    vals.colori_categorie = JSON.stringify(map);
     const st = await call('saveSettings', { values: vals });
-    S.boot.settings = st; toast('Impostazioni salvate', 'ok');
+    S.boot.settings = st; toast('Impostazioni salvate', 'ok'); render();
   });
   $('[name="theme"]', v).onchange = (e) => { applyTheme(e.target.value); try { localStorage.setItem('ft-theme', e.target.value); } catch (err) { /* ignora */ } };
 };

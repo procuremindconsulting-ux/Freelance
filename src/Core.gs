@@ -254,7 +254,8 @@ function buildCtx_(data, settings) {
     srvById: indexBy_(data.servizi, 'id'),
     docsByC: groupBy_((data.documenti || []).filter(function (d) { return d.stato === 'emesso'; }), 'compenso_id'),
     allDocsByC: groupBy_(data.documenti, 'compenso_id'),
-    payByC: groupBy_(data.pagamenti, 'compenso_id')
+    payByC: groupBy_(data.pagamenti, 'compenso_id'),
+    payByAnt: groupBy_((data.pagamenti || []).filter(function (p) { return p.anticipo_id; }), 'anticipo_id')
   };
   ctx.regimi = parseRegimi_(ctx.settings);
   ctx.defAccPct = isBlank_(ctx.settings.accantonamento_pct) ? 25 : num_(ctx.settings.accantonamento_pct);
@@ -341,6 +342,12 @@ function compensoView_(c, ctx) {
     ultimo_metodo: last ? last.metodo : '',
     ultimo_incasso: last ? last.data : ''
   };
+}
+
+/** Vista di un anticipo: quanto è stato assegnato ai compensi e quanto resta disponibile. */
+function anticipoView_(a, ctx) {
+  var imp = num_(a.importo), usato = sumField_(ctx.payByAnt[a.id], 'importo');
+  return { id: a.id, importo: imp, usato: usato, residuo: round2_(Math.max(0, imp - usato)), fatturato: !isBlank_(a.fattura_data) };
 }
 
 /** Stato derivato mostrato nella scheda attività. */
@@ -451,6 +458,8 @@ function buildReport_(data, settings, f, today, gran) {
     tot.compenso += x.v.importo; tot.documentato += Math.min(x.v.documentato, x.v.importo); tot.incassato += x.v.incassato;
     tot.residuo += x.v.residuo; tot.da_documentare += x.v.da_documentare; acc += x.v.accantonamento; rit += x.v.ritenuta;
   });
+  var ant = 0;
+  (data.anticipi || []).forEach(function (a) { if (!f.committente_id || a.committente_id === f.committente_id) ant += anticipoView_(a, ctx).residuo; });
   var tr = { n: 0, costo: 0, addebitato: 0, riconosciuto: 0 };
   spe.forEach(function (x) {
     tot.spese_costo += num_(x.s.costo_effettivo); tot.spese_addebitate += num_(x.s.importo_addebitato);
@@ -461,6 +470,7 @@ function buildReport_(data, settings, f, today, gran) {
   });
   finishAgg_(tot);
   tot.compensi_previsti = round2_(previsti);
+  tot.anticipi_residuo = round2_(ant);
   tot.accantonamento = round2_(acc);
   tot.ritenuta_stimata = round2_(rit);
   tr.costo = round2_(tr.costo); tr.addebitato = round2_(tr.addebitato); tr.riconosciuto = round2_(tr.riconosciuto);

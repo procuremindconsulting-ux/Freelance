@@ -116,6 +116,16 @@ function openModal(o) {
   const m = { el: ov, body: $('.body', ov), close() { ov.remove(); const i = modalStack.indexOf(m); if (i >= 0) modalStack.splice(i, 1); if (o.onClose) o.onClose(); } };
   modalStack.push(m);
   $('[data-x]', ov).onclick = () => m.close();
+  // Invio in un campo salva (non nelle note, né sui pulsanti, né mentre si sceglie da un elenco di ricerca)
+  ov.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || e.defaultPrevented || e.isComposing || e.shiftKey) return;
+    const t = e.target;
+    if (!t || t.tagName === 'TEXTAREA' || t.tagName === 'BUTTON' || t.type === 'checkbox' || t.type === 'file') return;
+    const cin = t.closest && t.closest('.combo-in');
+    if (cin) { const l = $('.combo-list', cin.closest('.combo')); if (l && !l.hidden) return; }
+    const primary = $('footer .primary', ov);
+    if (primary && !primary.disabled) { e.preventDefault(); primary.click(); }
+  });
   ov.addEventListener('mousedown', (e) => { if (e.target === ov && !o.sticky) m.close(); });
   $$('footer [data-a]', ov).forEach((b) => { b.onclick = () => { const a = o.actions[+b.dataset.a]; if (a.onClick) guard(b, () => a.onClick(m, b)); }; });
   if (!(o.actions || []).length) $('footer', ov).remove();
@@ -256,10 +266,59 @@ function createSoggettoFrom(text) { return new Promise((res) => openSoggetto(nul
 /** Aggiunge una categoria di servizio all'elenco delle Impostazioni. */
 async function createCategoria(text) {
   const list = setList('categorie_servizio');
-  if (!list.some((x) => x.toLowerCase() === text.toLowerCase())) { const st = await call('saveSettings', { values: { categorie_servizio: list.concat([text]).join(',') } }); S.boot.settings = st; toast('Categoria «' + text + '» aggiunta', 'ok'); }
+  if (!list.some((x) => x.toLowerCase() === text.toLowerCase())) {
+    const colors = Object.assign({}, catColorMap(), { [text]: nextFreeColor() }); // colore automatico: il primo libero
+    const st = await call('saveSettings', { values: { categorie_servizio: list.concat([text]).join(','), colori_categorie: JSON.stringify(colors) } }); S.boot.settings = st; toast('Categoria «' + text + '» aggiunta', 'ok');
+  }
   return [text, text];
 }
 const optCategorie = () => [['', 'Nessuna']].concat(setList('categorie_servizio').map((x) => [x, x]));
+
+// ---------- barra di avanzamento a blocchi ----------
+const STAGE_STEPS = ['Previsto', 'Maturato', 'Documentato', 'Incassato'];
+/** steps: etichette; idx: fase attuale (0-based). */
+function stepBar(steps, idx, o) {
+  return '<div class="steps' + (o && o.sm ? ' sm' : '') + '" role="img" aria-label="Fase ' + (idx + 1) + ' di ' + steps.length + ': ' + esc(steps[idx]) + '">' +
+    steps.map((s, i) => '<span class="step ' + (i < idx ? 'done' : i === idx ? 'cur' : '') + '"><i></i><b>' + esc(s) + '</b></span>').join('') + '</div>';
+}
+/** Percorso del compenso: senza fattura il blocco «Documentato» non esiste. */
+function stageBar(stage, fattura, o) {
+  const steps = fattura === 'no' ? ['Previsto', 'Maturato', 'Incassato'] : STAGE_STEPS;
+  const i = Math.max(0, steps.indexOf(lab(L.stage, stage)));
+  return stepBar(steps, i, o);
+}
+
+// ---------- colori delle categorie (10 tinte ben distinguibili) ----------
+const CAT_PALETTE = ['#2563eb', '#65a30d', '#0891b2', '#7c3aed', '#d97706', '#475569', '#92400e', '#db2777', '#dc2626', '#0f766e'];
+function catColorMap() { try { return JSON.parse((S.boot.settings || {}).colori_categorie || '{}'); } catch (e) { return {}; } }
+function catColor(cat) {
+  if (!cat) return '';
+  const m = catColorMap();
+  const key = Object.keys(m).find((k) => k.toLowerCase() === String(cat).toLowerCase());
+  if (key) return m[key];
+  const i = setList('categorie_servizio').findIndex((x) => x.toLowerCase() === String(cat).toLowerCase());
+  return CAT_PALETTE[(i < 0 ? 9 : i) % CAT_PALETTE.length];
+}
+/** Primo colore della tavolozza non ancora usato dalle categorie esistenti. */
+function nextFreeColor() {
+  const used = new Set(Object.values(catColorMap()).map((c) => c.toLowerCase()));
+  return CAT_PALETTE.find((c) => !used.has(c)) || CAT_PALETTE[setList('categorie_servizio').length % CAT_PALETTE.length];
+}
+
+// ---------- indirizzi: condividi e copia ----------
+const addrLine = (s) => [s.indirizzo, [s.cap, s.citta].filter(Boolean).join(' ') + (s.provincia ? ' (' + s.provincia + ')' : '')].filter((x) => x && String(x).trim()).join(', ');
+async function copyText(t) {
+  try { await navigator.clipboard.writeText(t); return true; }
+  catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e2) { /* ignora */ } ta.remove(); return ok; }
+}
+async function copyAddr(s) { const t = addrLine(s); if (!t) { toast('Nessun indirizzo registrato', 'err'); return; } toast((await copyText(t)) ? 'Indirizzo copiato' : 'Copia non riuscita: seleziona e copia a mano', 'ok'); }
+/** Menu di condivisione del telefono (da lì si sceglie Tesla, Maps…). Dove non è consentito, copia l'indirizzo. */
+async function shareAddr(s) {
+  const t = addrLine(s); if (!t) { toast('Nessun indirizzo registrato', 'err'); return; }
+  if (navigator.share) { try { await navigator.share({ title: s.nome, text: t }); return; } catch (e) { if (e && e.name === 'AbortError') return; } }
+  const ok = await copyText(t);
+  toast(ok ? 'La condivisione non è disponibile in questa vista: ho copiato l\'indirizzo' : 'Condivisione non disponibile in questa vista', ok ? '' : 'err');
+}
 
 // ---------- anagrafiche in memoria (riferimenti) ----------
 function setRefs(b) {
@@ -324,7 +383,7 @@ const NAV = [
   { id: 'servizi', t: 'Servizi e tariffe', i: 'tag' },
   { id: 'opportunita', t: 'Opportunità commerciali', i: 'target' },
   { id: 'compensi', t: 'Compensi, documenti e pagamenti', i: 'euro', m: 'Compensi' },
-  { id: 'spese', t: 'Spese e trasferte', i: 'receipt' },
+  { id: 'spese', t: 'Costi (spese)', i: 'receipt' },
   { id: 'report', t: 'Report', i: 'chart' },
   { id: 'import', t: 'Importazione ed esportazione', i: 'swap' },
   { id: 'impostazioni', t: 'Impostazioni', i: 'gear' }
