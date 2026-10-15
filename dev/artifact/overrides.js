@@ -49,3 +49,106 @@ document.addEventListener('click', (e) => {
   const b = e.target.closest('#iDemo');
   if (b) guard(b, loadDemo);
 });
+
+/* =====================================================================
+   Importazione una tantum preparata da Claude (doc «ftimport» nell'archivio privato):
+   anteprima con controllo duplicati e importi, poi conferma.
+   ===================================================================== */
+async function readPendingImport() {
+  try {
+    if (FT.Store.backend === 'db') { const s = await FT.Store.coll.doc('ftimport').get(); return s.exists ? s.data() : null; }
+    if (FT.Store.backend === 'local') { const t = localStorage.getItem('ft_import'); return t ? JSON.parse(t) : null; }
+  } catch (e) { /* nessuna importazione pronta */ }
+  return null;
+}
+async function writeImportState(patch) {
+  try {
+    if (FT.Store.backend === 'db') await FT.Store.coll.doc('ftimport').update(patch);
+    else if (FT.Store.backend === 'local') { const p = JSON.parse(localStorage.getItem('ft_import') || '{}'); localStorage.setItem('ft_import', JSON.stringify(Object.assign(p, patch))); }
+  } catch (e) { /* ignora */ }
+}
+const impNorm = (s) => normTxt(s).replace(/\s+/g, ' ').trim();
+
+async function buildImportPlan(p) {
+  const [sog, srvs, att] = await Promise.all(['Soggetti', 'Servizi', 'Attivita'].map((t) => api('list', { table: t, filters: {} }).then((r) => r.rows)));
+  const sogByName = {}; sog.forEach((s) => { sogByName[impNorm(s.nome)] = s; });
+  const srvByCod = {}; srvs.forEach((s) => { if (s.codice) srvByCod[String(s.codice).trim().toLowerCase()] = s; });
+  const existing = new Set(att.map((a) => [a.data, a.cliente_id, a.servizio_id, Number(a.durata_min) || 0].join('|')));
+  const batch = new Set(), newClients = [], seen = {};
+  const plan = { rows: [], dup: [], noSrv: [], diff: [], newClients, totale: 0, escluse: p.escluse || [] };
+  (p.righe || []).forEach((r) => {
+    const cn = impNorm(r.cliente), cl = sogByName[cn];
+    if (!cl && !seen[cn]) { seen[cn] = true; newClients.push(String(r.cliente).trim()); }
+    const srv = srvByCod[String(r.codice).trim().toLowerCase()];
+    if (!srv) { plan.noSrv.push(r); return; }
+    const dur = /trasf/i.test(r.tipologia) ? 0 : Math.round(Number(r.q) * 60);
+    const step = Number(srv.arrotondamento_min) || 0;
+    const atteso = srv.modalita_prezzo === 'oraria' ? computeCompenso({ modalita: 'oraria', tariffa: srv.tariffa, durata_min: dur, durata_fatt_min: roundBillable(dur, step) })
+      : srv.modalita_prezzo === 'fisso' ? computeCompenso({ modalita: 'fisso', tariffa: srv.tariffa }) : null;
+    if (atteso !== null && Math.abs(atteso - Number(r.importo)) > 0.01) plan.diff.push({ r, atteso });
+    const key = [r.data, cl ? cl.id : 'NEW:' + cn, srv.id, dur].join('|');
+    if ((cl && existing.has(key)) || batch.has(key)) { plan.dup.push(r); return; }
+    batch.add(key);
+    plan.rows.push({ r, srv, dur, cn });
+    plan.totale += Number(r.importo);
+  });
+  return plan;
+}
+
+function importPlanHtml(p, plan) {
+  const list = (arr, fn, n) => arr.slice(0, n || 8).map((x) => '<div>• ' + esc(fn(x)) + '</div>').join('') + (arr.length > (n || 8) ? '<div>… e altri ' + (arr.length - (n || 8)) + '</div>' : '');
+  const lbl = (r) => dIt(r.data) + ' · ' + r.cliente + ' · ' + r.codice + ' · ' + String(r.q).replace('.', ',') + (/trasf/i.test(r.tipologia) ? ' (trasferta)' : ' h');
+  return '<div class="notice"><b>' + esc(p.fonte) + '</b><br>Importazione preparata con i dati del tuo foglio. Controlla il riepilogo e conferma.</div>' +
+    '<div class="grid kpis" style="margin-bottom:12px"><div class="kpi"><div class="l">Attività da importare</div><div class="v">' + plan.rows.length + '</div></div>' +
+    '<div class="kpi"><div class="l">Clienti da creare</div><div class="v">' + plan.newClients.length + '</div><div class="s">' + esc(plan.newClients.join(', ') || 'nessuno') + '</div></div>' +
+    '<div class="kpi"><div class="l">Già presenti (saltate)</div><div class="v">' + plan.dup.length + '</div></div>' +
+    '<div class="kpi"><div class="l">«Importo da fatturare» del foglio</div><div class="v">' + eur(plan.totale) + '</div><div class="s">sulle righe da importare</div></div></div>' +
+    (plan.noSrv.length ? '<div class="notice warn"><b>' + plan.noSrv.length + ' righe senza servizio a catalogo</b> (codice non trovato): non verranno importate.<div class="small">' + list(plan.noSrv, lbl) + '</div></div>' : '') +
+    (plan.diff.length ? '<div class="notice warn"><b>' + plan.diff.length + ' righe con importo diverso dal calcolo</b> del catalogo (tariffa × durata): vengono importate col calcolo del catalogo.<div class="small">' + list(plan.diff, (x) => lbl(x.r) + ': foglio ' + eur(x.r.importo) + ', catalogo ' + eur(x.atteso)) + '</div></div>' : '') +
+    (plan.escluse.length ? '<div class="notice"><b>' + plan.escluse.length + ' righe non importate</b> perché non sono attività:<div class="small">' + list(plan.escluse, (x) => dIt(x.data) + ' · ' + x.cliente + ' · ' + x.tipologia + ' ' + eur(x.importo) + (x.fatturato ? ' (fatturato ' + x.fatturato + (x.saldato ? ', saldato' : '') + ')' : '')) + '</div></div>' : '') +
+    (plan.dup.length ? '<details class="card"><summary><b>Righe già presenti (' + plan.dup.length + ')</b></summary><div class="small">' + list(plan.dup, lbl, 30) + '</div></details>' : '') +
+    '<p class="small muted">Il titolo di ogni attività è il servizio a catalogo (codice del foglio); la descrizione del foglio resta come dettaglio. Tutti i compensi risultano <b>maturati</b>, da fatturare. Durate = quantità × 60 minuti; le trasferte hanno durata 0.</p>';
+}
+
+async function openImportPreview(p) {
+  let plan;
+  try { plan = await buildImportPlan(p); } catch (e) { toast('Anteprima importazione non riuscita: ' + e.message, 'err'); return; }
+  openModal({
+    title: 'Importazione dal foglio', sticky: true, body: importPlanHtml(p, plan),
+    actions: [{ label: 'Più tardi', onClick: (m) => { m.close(); } },
+      { label: plan.rows.length ? 'Importa ' + plan.rows.length + ' attività' : 'Chiudi', cls: 'primary', onClick: async (m) => {
+        if (!plan.rows.length && !plan.newClients.length) { await writeImportState({ done: true, esito: 'nulla da importare' }); m.close(); return; }
+        m.close(); await runImport(plan, p);
+      } }]
+  });
+}
+
+async function runImport(plan, p) {
+  const ids = {}; const errors = []; let ok = 0;
+  const sog = (await api('list', { table: 'Soggetti', filters: {} })).rows; sog.forEach((s) => { ids[impNorm(s.nome)] = s.id; });
+  busy(true);
+  try {
+    for (const name of plan.newClients) { const s = await api('save', { table: 'Soggetti', record: { nome: name, tipo: 'azienda', ruoli: 'cliente' } }); ids[impNorm(name)] = s.id; }
+    let i = 0;
+    for (const x of plan.rows) {
+      i++;
+      try {
+        await api('save', { table: 'Attivita', record: { data: x.r.data, cliente_id: ids[x.cn], servizio_id: x.srv.id, durata_min: x.dur, descrizione: x.r.descrizione || '', origine: 'importazione' } });
+        ok++;
+      } catch (e) { errors.push({ label: dIt(x.r.data) + ' ' + x.r.cliente + ' ' + x.r.codice, messaggio: e.message }); }
+      if (i % 15 === 0) toast('Importazione in corso… ' + i + '/' + plan.rows.length, '');
+    }
+  } finally { busy(false); }
+  await writeImportState({ done: true, eseguito_il: new Date().toISOString(), importate: ok, errori: errors.length });
+  await refreshRefs();
+  S.filters.att.periodo = 'tutto';
+  toast('Importate ' + ok + ' attività' + (errors.length ? ' · ' + errors.length + ' con errore' : ''), errors.length ? 'err' : 'ok');
+  if (errors.length) problemList(errors.length + ' righe non importate', errors);
+  go('attivita');
+}
+
+window.afterBoot = async function () {
+  if (!S.boot || !S.boot.initialized) return;
+  const p = await readPendingImport();
+  if (p && !p.done && Array.isArray(p.righe)) openImportPreview(p);
+};

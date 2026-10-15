@@ -281,6 +281,9 @@ function parseRegimi_(settings) {
   return out;
 }
 
+/** Trattamento fiscale predefinito: il primo dell'elenco (di serie «Fattura - regime forfettario»). */
+function defaultRegime_(settings) { return parseRegimi_(settings)[0] || null; }
+
 function regimeByName_(ctx, name) {
   var n = lower_(name);
   if (!n) return null;
@@ -307,6 +310,7 @@ function compensoView_(c, ctx) {
   var fattura = reg ? reg.fattura === 'si' : true; // regime sconosciuto (dati vecchi): si assume la fattura
   var accPct = !isBlank_(c.accantonamento_pct) ? num_(c.accantonamento_pct) : (reg ? reg.accantonamento_pct : ctx.defAccPct);
   var ritPct = !isBlank_(c.ritenuta_pct) ? num_(c.ritenuta_pct) : (reg && reg.ritenuta_pct !== null ? reg.ritenuta_pct : null);
+  if (ritPct === 0) ritPct = null; // 0% = nessuna ritenuta
   var pays = ctx.payByC[c.id] || [];
   var last = pays.slice().sort(function (a, b) { return a.data < b.data ? 1 : -1; })[0];
   var maturato = c.stato_compenso === 'maturato';

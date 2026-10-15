@@ -14,7 +14,7 @@ def must_replace(text, old, new, label):
     return text.replace(old, new, 1)
 
 # --- codice server (stesso ordine dei test) ---
-gs = '\n'.join(rd(src / (n + '.gs')) for n in ['Core', 'Schema', 'Db', 'Logic', 'Timer', 'Setup', 'ImportExport', 'Api'])
+gs = '\n'.join(rd(src / (n + '.gs')) for n in ['Core', 'Schema', 'Db', 'Logic', 'Bulk', 'Timer', 'Setup', 'ImportExport', 'Api'])
 assert '</script' not in gs
 
 # --- stili ---
@@ -41,7 +41,7 @@ body = must_replace(body, '<button class="timer-chip"', '<span class="save-state
 def script(name):
     t = rd(src / (name + '.html'))
     return re.search(r'<script>(.*)</script>', t, re.S).group(1)
-app, va, vb, vc, boot = (script(n) for n in ['App', 'ViewsA', 'ViewsB', 'ViewsC', 'Boot'])
+app, va, vb, vc, bulk, boot = (script(n) for n in ['App', 'ViewsA', 'ViewsB', 'ViewsC', 'Bulk', 'Boot'])
 
 vc = must_replace(vc, "Il database è il Google Sheet <b>' + esc((S.boot.ss_url || '').replace(/^.*\\/d\\//, '').slice(0, 10)) + '…</b> nel tuo Drive. Questo comando", "In questa versione di prova i dati sono salvati nell\\'archivio privato dell\\'artefatto (non su Google Sheets). Questo comando", 'testo database')
 vc = must_replace(vc, """<div id="iSetupOut" style="margin-top:10px"></div></div>' +""", """<div id="iSetupOut" style="margin-top:10px"></div></div>' +
@@ -56,6 +56,7 @@ vc = must_replace(vc, " Se il download non parte, usa «Salva su Drive».", " Co
 vc = must_replace(vc, """    '<div class="card"><h2>Aspetto</h2>' + fSelect('theme', 'Tema', [['auto', 'Come il dispositivo'], ['light', 'Chiaro'], ['dark', 'Scuro']], theme) + '</div>';""", "    '';", 'card tema')
 vc = must_replace(vc, """  $('[name="theme"]', v).onchange = (e) => { applyTheme(e.target.value); try { localStorage.setItem('ft-theme', e.target.value); } catch (err) { /* ignora */ } };\n""", "", 'handler tema')
 boot = must_replace(boot, "  try { applyTheme(localStorage.getItem('ft-theme') || 'auto'); } catch (e) { /* storage non disponibile */ }\n", "", 'boot tema')
+boot = must_replace(boot, "      render();\n    } catch (e) { showError(e.message); }", "      render();\n      if (window.afterBoot) window.afterBoot();\n    } catch (e) { showError(e.message); }", 'afterBoot')
 boot = must_replace(boot, "Il database Google Sheet non è ancora pronto o manca qualche foglio/colonna.", "Il database non è ancora pronto o manca qualche foglio/colonna.", 'testo boot')
 boot = must_replace(boot, "Apri il foglio database</a></p>", "</a></p>", 'link foglio') if False else boot
 
@@ -72,6 +73,7 @@ html = f'''<title>Freelance Tracker</title>
 <script>{va}</script>
 <script>{vb}</script>
 <script>{vc}</script>
+<script>{bulk}</script>
 <script>{over}</script>
 <script>{boot}</script>
 '''

@@ -88,6 +88,7 @@ function attItem(a) {
     '<span class="mono t nowrap">' + (a.importo_compenso !== '' && a.importo_compenso !== undefined ? eur(a.importo_compenso) : '') + '</span></div>' +
     '<div class="m">' + esc(parts.join(' · ')) + ' · ' + esc(dur) + '</div>' +
     '<div class="m">' + esc([who, a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : ''].filter(Boolean).join(' · ')) + '</div>' +
+    (a.descrizione && a.descrizione !== nSrv(a.servizio_id) ? '<div class="m">' + esc(a.descrizione) + '</div>' : '') +
     '<div class="badges">' +
     (d.compenso_id ? '<span class="badge ' + (badgeCls[d.stage] || '') + '">' + esc(lab(L.stage, d.stage)) + '</span>' + (d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + (d.stato_incasso === 'parziale' ? '<span class="badge info">Incasso parziale</span>' : '') : '') +
     (a.origine && a.origine !== 'manuale' ? '<span class="badge">' + esc(a.origine) + '</span>' : '') + '</div></button>';
@@ -153,6 +154,9 @@ VIEWS.attivita = async function (v, p, token) {
     (r.rows.length ? r.rows.map(attItem).join('') : '<div class="empty">Nessuna attività con questi filtri.<br>Tocca <b>+</b> per registrarne una.</div>');
   bindFilters(v, f, () => render());
   fab('Nuova attività', () => openAttivita(null));
+  const cfg = { table: 'Attivita', attr: 'att', noun: 'attività', nouns: 'attività' };
+  cfg.extra = COMPENSO_ACTIONS(cfg);
+  selectable(v, cfg);
 };
 
 /** Scheda attività: creazione e modifica. preset = valori iniziali (da timer, opportunità…). */
@@ -165,6 +169,7 @@ async function openAttivita(idOrNull, preset) {
   const isNew = !rec;
   const d = extra ? extra._d : null;
   const r = Object.assign({ data: ymdNow(), quantita: '', tariffa_snap: '', trattamento_fiscale: '' }, preset || {}, rec || {});
+  if (!r.trattamento_fiscale) r.trattamento_fiscale = defaultRegimeName(); // predefinito: il primo (forfettario)
   const defStato = (data) => (data > ymdNow() ? 'previsto' : 'maturato');
   let snap = rec && rec.modalita_prezzo_snap ? { modalita: rec.modalita_prezzo_snap, arrot: Number(rec.arrotondamento_snap) || 0 } : null;
   let manual = !!(rec && rec.compenso_tipo === 'manuale');
@@ -186,7 +191,7 @@ async function openAttivita(idOrNull, preset) {
     fCombo('opportunita_id', 'Opportunità commerciale collegata', optOpp(r.opportunita_id, 'Nessuna'), r.opportunita_id, { cls: 'full' }) +
     '<div class="sect">Compenso</div>' +
     fSelect('stato_compenso', 'Stato del compenso', [['maturato', 'Maturato: prestazione svolta'], ['previsto', 'Previsto: solo pianificata']], stato0, { cls: 'full', hint: 'Maturato = l\'hai fatta e ti spetta (si può fatturare). Previsto = è in programma, non ancora fatta.' }) +
-    fSelect('trattamento_fiscale', 'Trattamento fiscale', optRegimi('Scegli…'), r.trattamento_fiscale, { cls: 'full' }) +
+    fSelect('trattamento_fiscale', 'Trattamento fiscale', optRegimi(), r.trattamento_fiscale, { cls: 'full' }) +
     '<div class="full small muted" id="regHint"></div>' +
     fInput('tariffa_snap', 'Tariffa applicata (€)', r.tariffa_snap, { type: 'number', min: 0, step: '0.01', cls: 'half-sm', hint: 'Copia della tariffa al momento della registrazione' }) +
     fInput('quantita', 'Quantità (giornate/unità)', r.quantita, { type: 'number', min: 0, step: '0.5', cls: 'half-sm', ph: '1', hint: 'Per tariffe giornaliere' }) +
@@ -242,10 +247,10 @@ async function openAttivita(idOrNull, preset) {
       snap = { modalita: s0.modalita_prezzo, arrot: Number(s0.arrotondamento_min) || 0 };
       if (!init) {
         q('tariffa_snap').value = s0.tariffa === '' ? '' : s0.tariffa;
-        q('trattamento_fiscale').value = s0.trattamento_fiscale || '';
+        q('trattamento_fiscale').value = s0.trattamento_fiscale || defaultRegimeName();
         if (s0.modalita_prezzo === 'giornaliera' && !durTouched && !q('durata_min').value) q('durata_min').value = s0.durata_giornata_min || '';
       }
-    } else if (!init) { snap = { modalita: 'nessuno', arrot: 0 }; q('tariffa_snap').value = ''; q('trattamento_fiscale').value = ''; }
+    } else if (!init) { snap = { modalita: 'nessuno', arrot: 0 }; q('tariffa_snap').value = ''; q('trattamento_fiscale').value = defaultRegimeName(); }
     updateReg();
   }
   q('cliente_id').onchange = () => {

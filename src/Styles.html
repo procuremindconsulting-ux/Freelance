@@ -129,6 +129,22 @@ main { padding: 14px 16px 24px; max-width: 1100px; margin: 0 auto; }
 .stage.on { border-color: var(--brand); background: var(--brand-soft); }
 .stage .l { font-size: .78rem; color: var(--muted); } .stage .v { font-weight: 700; font-size: 1.1rem; font-variant-numeric: tabular-nums; } .stage .n { font-size: .75rem; color: var(--muted); }
 
+/* selezione multipla */
+.sel-top { margin-bottom: 8px; min-height: 40px; }
+.selbox { display: none; position: absolute; left: 12px; top: 14px; width: 24px; height: 24px; border: 2px solid var(--line); border-radius: 7px; background: var(--surface); color: transparent; font-size: 16px; line-height: 20px; text-align: center; font-weight: 700; }
+.selmode .item[data-selid] { position: relative; padding-left: 50px; }
+.selmode .item[data-selid] .selbox { display: block; }
+.item.sel { border-color: var(--brand); background: var(--brand-soft); }
+.item.sel .selbox { background: var(--brand); border-color: var(--brand); color: var(--brand-ink); }
+.selmode .fab { display: none; }
+.selmode .toast { bottom: 200px; }
+.selmode main { padding-bottom: 150px; }
+.selbar { position: fixed; left: 0; right: 0; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px)); z-index: 35; background: var(--surface); border-top: 2px solid var(--brand); box-shadow: 0 -6px 18px rgba(0,0,0,.14); padding: 10px max(14px, env(safe-area-inset-left, 0px)); display: flex; flex-direction: column; gap: 8px; }
+@media (min-width: 900px) { .selbar { left: 232px; bottom: 0; flex-direction: row; align-items: center; justify-content: space-between; } }
+.bulk-f { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.bulk-apply { min-height: 36px; }
+.bulk-apply span { font-weight: 700 !important; }
+
 /* modale */
 .overlay { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.45); display: flex; align-items: flex-end; justify-content: center; }
 .modal { background: var(--bg); width: 100%; max-height: 94vh; border-radius: 18px 18px 0 0; display: flex; flex-direction: column; overflow: hidden; }

@@ -9,7 +9,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const SRC = path.join(__dirname, '..', 'src');
-const GS_ORDER = ['Core', 'Schema', 'Db', 'Logic', 'Timer', 'Setup', 'ImportExport', 'Api'];
+const GS_ORDER = ['Core', 'Schema', 'Db', 'Logic', 'Bulk', 'Timer', 'Setup', 'ImportExport', 'Api'];
 
 function fmtInTz(d, tz, fmt) {
   const parts = {};

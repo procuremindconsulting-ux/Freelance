@@ -73,7 +73,7 @@ function api(method, payload) {
     google.script.run
       .withSuccessHandler((s) => {
         let r; try { r = JSON.parse(s); } catch (e) { reject(new Error('Risposta non valida dal server')); return; }
-        if (r.ok) resolve(r.data); else { const err = new Error(r.error.message); err.code = r.error.code; reject(err); }
+        if (r.ok) resolve(r.data); else { const err = new Error(r.error.message); err.code = r.error.code; err.details = r.error.details; reject(err); }
       })
       .withFailureHandler((e) => reject(new Error((e && e.message) || 'Errore di rete: controlla la connessione e riprova')))
       .api(method, JSON.parse(JSON.stringify(payload || {})));
@@ -247,7 +247,9 @@ document.addEventListener('focusout', (e) => {
 /** Trattamenti fiscali dalle Impostazioni: [{nome, fattura, accantonamento_pct, ritenuta_pct}] */
 function regimi() { try { return JSON.parse((S.boot.settings || {}).regimi_fiscali || '[]'); } catch (e) { return []; } }
 const regimeOf = (nome) => regimi().find((r) => r.nome === nome) || null;
-function optRegimi(empty) { return [['', empty || 'Scegli…']].concat(regimi().map((r) => [r.nome, r.nome])); }
+/** Elenco dei trattamenti fiscali; il primo è il predefinito. Con `none`, in fondo la voce «nessuno» (valore vuoto). */
+function optRegimi(none) { const o = regimi().map((r) => [r.nome, r.nome]); return none ? o.concat([['', none]]) : o; }
+const defaultRegimeName = () => (regimi()[0] || {}).nome || '';
 const regimeDesc = (r) => r ? (r.fattura === 'si' ? 'con fattura' : 'senza fattura') + ' · accantonamento ' + num1.format(r.accantonamento_pct) + '%' + (r.ritenuta_pct !== null && r.ritenuta_pct !== undefined ? ' · ritenuta ' + num1.format(r.ritenuta_pct) + '%' : '') : '';
 /** Crea un soggetto al volo dal testo scritto nel campo (apre la scheda con il nome già inserito). */
 function createSoggettoFrom(text) { return new Promise((res) => openSoggetto(null, (saved) => res([saved.id, saved.nome]), { nome: text })); }
@@ -337,6 +339,7 @@ function renderNav() {
     '<button data-go="menu" class="mobile-only ' + (cur === 'menu' || (!mobileIds.includes(cur) && cur !== 'menu') ? 'on' : '') + '">' + ico('menu') + '<span class="lbl">Altro</span></button>';
 }
 function go(view, params) {
+  selReset();
   S.view = view; S.params = params || {};
   try { history.replaceState(null, '', '#' + view); } catch (e) { /* sandbox */ }
   render();

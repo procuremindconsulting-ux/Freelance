@@ -1,0 +1,244 @@
+<script>
+/* =====================================================================
+   Bulk.html — selezione multipla e operazioni in blocco su tutti gli elenchi
+   Modifica in blocco = la stessa maschera di inserimento: ogni campo ha un «Modifica» che si
+   spunta da solo appena lo tocchi; i campi non toccati restano invariati su tutti i selezionati.
+   ===================================================================== */
+S.sel = { on: false, table: '', ids: new Set(), cfg: null };
+
+function selReset() {
+  S.sel = { on: false, table: '', ids: new Set(), cfg: null };
+  document.body.classList.remove('selmode');
+  const b = $('#selBar'); if (b) b.remove();
+}
+
+const keepOpt = [['__keep', '(non modificare)']];
+const SINO = keepOpt.concat([['si', 'Sì'], ['no', 'No']]);
+
+/** Campi modificabili in blocco per tabella: stessi controlli delle maschere di inserimento. */
+const BULK_SPECS = {
+  Attivita: () => [
+    { k: 'servizio_id', label: 'Servizio / prodotto', kind: 'combo', opts: () => optSrv('', 'Nessuno'), hint: 'Aggiorna anche tariffa, importo e trattamento fiscale dal catalogo' },
+    { k: 'cliente_id', label: 'Cliente', kind: 'combo', opts: () => optSog('', 'Nessuno (attività interna)'), create: createSoggettoFrom, createLabel: 'Crea cliente', hint: 'Il committente si aggiorna di conseguenza, a meno che non lo modifichi anche tu' },
+    { k: 'committente_id', label: 'Committente', kind: 'combo', opts: () => optSog('', 'Uguale al cliente'), create: createSoggettoFrom, createLabel: 'Crea committente' },
+    { k: 'opportunita_id', label: 'Opportunità', kind: 'combo', opts: () => optOpp('', 'Nessuna') },
+    { k: 'data', label: 'Data', kind: 'date' },
+    { k: 'trattamento_fiscale', label: 'Trattamento fiscale', kind: 'select', opts: () => keepOpt.concat(optRegimi()) },
+    { k: 'stato_compenso', label: 'Stato del compenso', kind: 'select', opts: () => keepOpt.concat([['maturato', 'Maturato: prestazione svolta'], ['previsto', 'Previsto: solo pianificata']]) },
+    { k: 'note', label: 'Note', kind: 'area' }
+  ],
+  Soggetti: () => [
+    { k: 'tipo', label: 'Tipologia', kind: 'select', opts: () => keepOpt.concat([['persona', 'Persona'], ['azienda', 'Azienda'], ['altro', 'Altro']]) },
+    { k: 'attivo', label: 'Attivo', kind: 'select', opts: () => SINO },
+    { k: 'committente_predefinito_id', label: 'Committente abituale', kind: 'combo', opts: () => optSog('', 'Nessuno'), create: createSoggettoFrom, createLabel: 'Crea soggetto' },
+    { k: 'note', label: 'Note', kind: 'area' }
+  ],
+  Servizi: () => [
+    { k: 'categoria', label: 'Categoria', kind: 'combo', opts: optCategorie, create: createCategoria, createLabel: 'Aggiungi categoria' },
+    { k: 'descrizione', label: 'Descrizione', kind: 'text' },
+    { k: 'modalita_prezzo', label: 'Modalità di prezzo', kind: 'select', opts: () => keepOpt.concat(Object.keys(L.modalita).map((x) => [x, L.modalita[x]])) },
+    { k: 'tariffa', label: 'Tariffa (€)', kind: 'number' },
+    { k: 'durata_giornata_min', label: 'Durata giornata (min)', kind: 'number' },
+    { k: 'arrotondamento_min', label: 'Arrotondamento (min)', kind: 'number', hint: '15 = quarto d\'ora; 0 = nessuno' },
+    { k: 'trattamento_fiscale', label: 'Trattamento fiscale', kind: 'select', opts: () => keepOpt.concat(optRegimi('Nessuno (servizio senza compenso)')) },
+    { k: 'accantonamento_pct', label: 'Accantonamento % (vuoto = quello del trattamento)', kind: 'number' },
+    { k: 'ritenuta_pct', label: 'Ritenuta % (vuoto = quella del trattamento)', kind: 'number' },
+    { k: 'attivo', label: 'Attivo', kind: 'select', opts: () => SINO }
+  ],
+  Opportunita: () => [
+    { k: 'stato', label: 'Stato', kind: 'select', opts: () => keepOpt.concat(Object.keys(L.oppStato).map((x) => [x, L.oppStato[x]])) },
+    { k: 'servizio_id', label: 'Servizio (dal catalogo)', kind: 'combo', opts: () => optSrv('', 'Nessuno') },
+    { k: 'cliente_id', label: 'Cliente / prospect', kind: 'combo', opts: () => optSog('', 'Seleziona…'), create: createSoggettoFrom, createLabel: 'Crea cliente' },
+    { k: 'data_chiusura', label: 'Data chiusura', kind: 'date' },
+    { k: 'note', label: 'Note', kind: 'area' }
+  ],
+  Compensi: () => [
+    { k: 'stato_compenso', label: 'Stato del compenso', kind: 'select', opts: () => keepOpt.concat([['maturato', 'Maturato: prestazione svolta'], ['previsto', 'Previsto: non ancora maturato']]) },
+    { k: 'committente_id', label: 'Committente', kind: 'combo', opts: () => optSog('', 'Nessuno'), create: createSoggettoFrom, createLabel: 'Crea committente' },
+    { k: 'trattamento_fiscale', label: 'Trattamento fiscale', kind: 'select', opts: () => keepOpt.concat(optRegimi()) },
+    { k: 'accantonamento_pct', label: 'Accantonamento % (vuoto = quello del trattamento)', kind: 'number' },
+    { k: 'ritenuta_pct', label: 'Ritenuta % (vuoto = quella del trattamento)', kind: 'number' },
+    { k: 'data_maturazione', label: 'Data', kind: 'date' },
+    { k: 'note', label: 'Note', kind: 'area' }
+  ],
+  Spese: () => [
+    { k: 'data', label: 'Data', kind: 'date' },
+    { k: 'categoria', label: 'Categoria', kind: 'text', list: setList('categorie_spesa') },
+    { k: 'committente_id', label: 'Addebitata a', kind: 'combo', opts: () => optSog('', 'Nessuno'), create: createSoggettoFrom, createLabel: 'Crea soggetto' },
+    { k: 'stato_riconoscimento', label: 'Stato del riconoscimento', kind: 'select', opts: () => keepOpt.concat(Object.keys(L.riconosc).map((x) => [x, L.riconosc[x]])) },
+    { k: 'e_trasferta', label: 'È una trasferta', kind: 'select', opts: () => SINO },
+    { k: 'importo_riconosciuto', label: 'Importo riconosciuto (€)', kind: 'number' },
+    { k: 'opportunita_id', label: 'Opportunità', kind: 'combo', opts: () => optOpp('', 'Nessuna') },
+    { k: 'note', label: 'Note', kind: 'area' }
+  ]
+};
+const REF_TABLES = { Soggetti: 1, Servizi: 1, Opportunita: 1 }; // dopo le modifiche vanno riletti i riferimenti
+
+/** Rende un elenco selezionabile. cfg: {table, attr, noun, nouns, extra:[{label,cls,run(ids)}]} */
+function selectable(v, cfg) {
+  const items = $$('.item[data-' + cfg.attr + ']', v);
+  if (!items.length) { selReset(); return; }
+  if (S.sel.table !== cfg.table) { S.sel.ids = new Set(); S.sel.on = false; }
+  S.sel.table = cfg.table; S.sel.cfg = cfg;
+  const present = new Set();
+  items.forEach((it) => {
+    const id = it.dataset[cfg.attr]; present.add(id);
+    it.dataset.selid = id;
+    it.insertAdjacentHTML('afterbegin', '<span class="selbox" aria-hidden="true">✓</span>');
+  });
+  [...S.sel.ids].forEach((id) => { if (!present.has(id)) S.sel.ids.delete(id); });
+  const top = document.createElement('div');
+  top.className = 'sel-top row between'; top.id = 'selTop';
+  items[0].parentNode.insertBefore(top, items[0]);
+  paintSel();
+}
+
+function paintSel() {
+  const cfg = S.sel.cfg; if (!cfg) return;
+  const on = S.sel.on, n = S.sel.ids.size;
+  document.body.classList.toggle('selmode', on);
+  $$('.item[data-selid]').forEach((it) => it.classList.toggle('sel', S.sel.ids.has(it.dataset.selid)));
+  const top = $('#selTop');
+  if (top) top.innerHTML = on
+    ? '<span class="small"><b>' + n + '</b> selezionat' + (n === 1 ? 'o' : 'i') + '</span><div class="row"><button class="btn sm" data-sel="all">Seleziona tutti</button><button class="btn sm" data-sel="none">Nessuno</button><button class="btn sm primary" data-sel="done">Fine</button></div>'
+    : '<span class="muted small">' + $$('.item[data-selid]').length + ' ' + esc(cfg.nouns) + '</span><button class="btn sm" data-sel="on">☑ Seleziona</button>';
+  let bar = $('#selBar');
+  if (!on) { if (bar) bar.remove(); return; }
+  if (!bar) { bar = document.createElement('div'); bar.id = 'selBar'; bar.className = 'selbar'; document.body.appendChild(bar); }
+  const dis = n ? '' : ' disabled';
+  bar.innerHTML = '<span class="selcount"><b>' + n + '</b> selezionat' + (n === 1 ? 'o' : 'i') + '</span><div class="row">' +
+    '<button class="btn sm primary" data-bulk="edit"' + dis + '>✎ Modifica</button>' +
+    (cfg.extra || []).map((x, i) => '<button class="btn sm" data-bulk="x' + i + '"' + dis + '>' + esc(x.label) + '</button>').join('') +
+    '<button class="btn sm danger" data-bulk="del"' + dis + '>🗑 Elimina</button></div>';
+}
+
+function selToggle(id) { if (S.sel.ids.has(id)) S.sel.ids.delete(id); else S.sel.ids.add(id); paintSel(); }
+
+// tocco su un elemento in modalità selezione: seleziona, non apre la scheda (fase di cattura: prima degli altri gestori)
+document.addEventListener('click', (e) => {
+  if (!S.sel.on) return;
+  const it = e.target.closest && e.target.closest('.item[data-selid]');
+  if (!it) return;
+  e.preventDefault(); e.stopPropagation();
+  selToggle(it.dataset.selid);
+}, true);
+
+document.addEventListener('click', (e) => {
+  const s = e.target.closest && e.target.closest('[data-sel]');
+  if (s) {
+    const a = s.dataset.sel;
+    if (a === 'on') { S.sel.on = true; }
+    else if (a === 'done') { S.sel.on = false; S.sel.ids = new Set(); }
+    else if (a === 'all') { $$('.item[data-selid]').forEach((it) => S.sel.ids.add(it.dataset.selid)); }
+    else if (a === 'none') { S.sel.ids = new Set(); }
+    paintSel(); return;
+  }
+  const b = e.target.closest && e.target.closest('[data-bulk]');
+  if (!b || b.disabled) return;
+  const cfg = S.sel.cfg, ids = [...S.sel.ids];
+  if (!cfg || !ids.length) return;
+  const k = b.dataset.bulk;
+  if (k === 'edit') openBulkEdit(cfg, ids);
+  else if (k === 'del') bulkDelete(cfg, ids);
+  else if (k[0] === 'x') cfg.extra[+k.slice(1)].run(ids);
+});
+
+function bulkDone(cfg, msg) {
+  S.sel.on = false; S.sel.ids = new Set(); paintSel();
+  (REF_TABLES[cfg.table] ? refreshRefs() : Promise.resolve()).then(() => { toast(msg, 'ok'); render(); });
+}
+function problemList(title, rows) {
+  openModal({ title, body: '<div class="log">' + rows.slice(0, 40).map((x) => '<div>• <b>' + esc(x.label || x.id) + '</b>: ' + esc(x.messaggio) + '</div>').join('') + (rows.length > 40 ? '<div>… e altri ' + (rows.length - 40) + '</div>' : '') + '</div>', actions: [{ label: 'Chiudi', cls: 'primary', onClick: (m) => m.close() }] });
+}
+
+async function bulkDelete(cfg, ids) {
+  if (!(await confirmBox('Eliminare ' + ids.length + ' ' + (ids.length === 1 ? cfg.noun : cfg.nouns) + '?', 'L\'operazione non è reversibile. Gli elementi usati altrove non verranno eliminati e ti dirò il motivo.', 'Elimina ' + ids.length, true))) return;
+  let r;
+  try { r = await call('bulkRemove', { table: cfg.table, ids }); } catch (e) { return; }
+  if (r.bloccati.length) problemList(r.eliminati + ' eliminati · ' + r.bloccati.length + ' non eliminati', r.bloccati);
+  bulkDone(cfg, r.eliminati + ' ' + (r.eliminati === 1 ? cfg.noun : cfg.nouns) + ' eliminat' + (r.eliminati === 1 ? 'o' : 'i'));
+}
+
+function bulkFieldHtml(f) {
+  switch (f.kind) {
+    case 'combo': return fCombo(f.k, '', f.opts(), '', { cls: 'full', create: f.create, createLabel: f.createLabel, hint: f.hint });
+    case 'select': return fSelect(f.k, '', f.opts(), '__keep', { cls: 'full', hint: f.hint });
+    case 'date': return fInput(f.k, '', '', { type: 'date', cls: 'full' });
+    case 'number': return fInput(f.k, '', '', { type: 'number', step: '0.01', min: 0, cls: 'full', hint: f.hint || 'Lascia vuoto e spunta «Modifica» per svuotare il campo' });
+    case 'area': return fArea(f.k, '', '', { cls: 'full', rows: 2 });
+    default: return fInput(f.k, '', '', { cls: 'full', list: f.list ? 'dlB' + f.k : undefined }) + (f.list ? dataList('dlB' + f.k, f.list) : '');
+  }
+}
+
+/** La stessa maschera, in modalità «a tutti i selezionati». */
+function openBulkEdit(cfg, ids) {
+  const specs = BULK_SPECS[cfg.table]();
+  const body = '<div class="notice">Stai modificando <b>' + ids.length + ' ' + (ids.length === 1 ? cfg.noun : cfg.nouns) + '</b>. Cambia solo i campi che ti servono: quando ne tocchi uno, «Modifica» si spunta da solo. I campi non toccati restano com\'erano su ogni elemento. Spuntando «Modifica» e lasciando il campo vuoto, il campo viene svuotato.</div>' +
+    '<div class="form" id="bulkForm">' + specs.map((f) => '<div class="bulk-f full" data-k="' + f.k + '"><label class="fld check bulk-apply"><input type="checkbox" data-apply="' + f.k + '"><span>Modifica «' + esc(f.label) + '»</span></label>' + bulkFieldHtml(f) + '</div>').join('') + '</div>';
+  openModal({
+    title: 'Modifica in blocco', body, sticky: true,
+    actions: [{ label: 'Annulla', onClick: (m) => m.close() }, { label: 'Applica a ' + ids.length, cls: 'primary', onClick: async (m) => {
+      const changes = {};
+      $$('.bulk-f', m.body).forEach((w) => {
+        if (!$('[data-apply]', w).checked) return;
+        const el = $('[name="' + w.dataset.k + '"]', w);
+        if (!el || el.value === '__keep') return;
+        changes[w.dataset.k] = el.value;
+      });
+      if (!Object.keys(changes).length) { toast('Spunta o compila almeno un campo', 'err'); return; }
+      let r;
+      try { r = await call('bulkUpdate', { table: cfg.table, ids, changes }, { silent: true }); }
+      catch (e) {
+        toast(e.message, 'err');
+        if (e.details && e.details.length) problemList('Elementi non validi con queste modifiche', e.details);
+        return;
+      }
+      m.close();
+      if (r.errori.length) problemList(r.aggiornati + ' modificati · ' + r.errori.length + ' con errore', r.errori);
+      bulkDone(cfg, r.aggiornati + ' ' + (r.aggiornati === 1 ? cfg.noun : cfg.nouns) + ' modificat' + (r.aggiornati === 1 ? 'o' : 'i'));
+    } }],
+    onMount: (m) => {
+      const mark = (e) => { const w = e.target.closest && e.target.closest('.bulk-f'); if (!w || !e.target.name || e.target.matches('[data-apply]')) return; $('[data-apply]', w).checked = !(e.target.value === '__keep'); };
+      m.body.addEventListener('input', mark); m.body.addEventListener('change', mark);
+    }
+  });
+}
+
+// ---------- azioni sui compensi (da attività o da compensi) ----------
+function bulkFatturaForm(cfg, ids) {
+  const by = cfg.table === 'Attivita' ? 'attivita' : 'compensi';
+  openModal({
+    title: 'Emetti fattura a ' + ids.length + ' ' + (ids.length === 1 ? cfg.noun : cfg.nouns), sticky: true,
+    body: '<div class="notice">Per ogni compenso <b>maturato</b> con fattura viene registrata una fattura per l\'importo ancora da documentare. Gli altri (previsti, senza fattura, già fatturati) vengono saltati e te lo dico.</div><div class="form">' +
+      fInput('data', 'Data fattura', ymdNow(), { type: 'date', req: true }) + fInput('numero', 'Numero', '', { hint: 'Lo stesso numero su tutte le righe (es. una fattura mensile)' }) +
+      fSelect('tipo', 'Tipo', [['fattura', 'Fattura'], ['ricevuta', 'Ricevuta'], ['altro', 'Altro']], 'fattura') + fSelect('stato', 'Stato', [['emesso', 'Emessa'], ['bozza', 'Bozza']], 'emesso') + fArea('note', 'Note', '', { cls: 'full', rows: 2 }) + '</div>',
+    actions: [{ label: 'Annulla', onClick: (m) => m.close() }, { label: 'Emetti', cls: 'primary', onClick: async (m) => {
+      const f = readForm(m.body); let r;
+      try { r = await call('bulkFattura', Object.assign({ ids, by }, f)); } catch (e) { return; }
+      m.close();
+      if (r.saltati.length) problemList(r.emesse + ' fatture emesse · ' + r.saltati.length + ' saltati', r.saltati);
+      bulkDone(cfg, r.emesse + ' fatture emesse');
+    } }]
+  });
+}
+function bulkIncassoForm(cfg, ids) {
+  const by = cfg.table === 'Attivita' ? 'attivita' : 'compensi', methods = setList('metodi_pagamento');
+  openModal({
+    title: 'Registra incasso per ' + ids.length + ' ' + (ids.length === 1 ? cfg.noun : cfg.nouns), sticky: true,
+    body: '<div class="notice">Per ogni compenso <b>maturato</b> viene registrato un incasso pari al residuo: i compensi diventano <b>incassati</b>. Previsti e già incassati vengono saltati.</div><div class="form">' +
+      fInput('data', 'Data incasso', ymdNow(), { type: 'date', req: true }) + fSelect('metodo', 'Metodo di pagamento', methods, methods[0]) +
+      fCombo('pagatore_id', 'Pagatore effettivo (se diverso dal committente)', optSog('', 'Come il committente'), '', { cls: 'full', create: createSoggettoFrom, createLabel: 'Crea soggetto' }) + fArea('note', 'Note', '', { cls: 'full', rows: 2 }) + '</div>',
+    actions: [{ label: 'Annulla', onClick: (m) => m.close() }, { label: 'Registra', cls: 'primary', onClick: async (m) => {
+      const f = readForm(m.body); let r;
+      try { r = await call('bulkIncasso', Object.assign({ ids, by }, f)); } catch (e) { return; }
+      m.close();
+      if (r.saltati.length) problemList(r.registrati + ' incassi registrati · ' + r.saltati.length + ' saltati', r.saltati);
+      bulkDone(cfg, r.registrati + ' incassi registrati');
+    } }]
+  });
+}
+const COMPENSO_ACTIONS = (cfg) => [
+  { label: '🧾 Emetti fattura', run: (ids) => bulkFatturaForm(cfg, ids) },
+  { label: '💶 Registra incasso', run: (ids) => bulkIncassoForm(cfg, ids) }
+];
+</script>

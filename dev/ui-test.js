@@ -180,9 +180,9 @@ async function step(name, fn) {
     await page.fill('.overlay:last-child [name="importo"]', '10');
     await page.selectOption('.overlay:last-child [name="metodo"]', 'Satispay');
     await page.click('.overlay:last-child footer .primary');
-    await page.waitForSelector('.modal:has-text("Satispay")');
+    await page.waitForSelector('.modal:has-text("Incasso parziale")');
     const t = await page.textContent('.modal');
-    assert.ok(t.includes('Incasso parziale'), 'stato parziale');
+    assert.ok(t.includes('Incasso parziale'), 'stato parziale: ' + t.slice(0, 400));
     assert.ok(/27,50\s?€/.test(t), 'residuo 27,50 €');
     await shot('06-compenso');
   });
@@ -346,6 +346,84 @@ async function step(name, fn) {
     const p2 = await d2.path();
     const b = JSON.parse(fs.readFileSync(p2, 'utf8'));
     assert.strictEqual(b.schema_version, 1); assert.ok(b.conteggi.Attivita > 5);
+  });
+
+  await step('trattamento fiscale: predefinito forfettario; «nessuno» è l\'ultima voce del servizio', async () => {
+    await page.click('.nav button[data-go="menu"]'); await page.click('#view [data-go="servizi"]');
+    await page.waitForSelector('.fab'); await page.click('.fab');
+    assert.strictEqual(await page.inputValue('.modal [name="trattamento_fiscale"]'), 'Fattura - regime forfettario');
+    const opts = await page.$$eval('.modal [name="trattamento_fiscale"] option', (o) => o.map((x) => x.textContent));
+    assert.ok(opts[opts.length - 1].startsWith('Nessuno'), 'ultima voce: ' + opts.join(' | '));
+    const mod = await page.$$eval('.modal [name="modalita_prezzo"] option', (o) => o.map((x) => x.value));
+    assert.strictEqual(mod[mod.length - 1], 'nessuno');
+    await page.click('.modal header [data-x]');
+  });
+
+  await step('selezione multipla: seleziona, modifica in blocco con la stessa maschera, annulla selezione', async () => {
+    await page.click('.nav button[data-go="attivita"]');
+    await page.waitForSelector('[data-att]');
+    await page.click('[data-sel="on"]');
+    assert.ok(await page.locator('#selBar').count() === 1, 'barra azioni');
+    await page.locator('.item[data-selid]').nth(0).click();
+    await page.locator('.item[data-selid]').nth(1).click();
+    assert.ok((await page.textContent('#selBar')).includes('2'), 'contatore');
+    assert.ok(await page.locator('#attForm').count() === 0, 'in selezione il tocco non apre la scheda');
+    await shot('16-selezione');
+    await page.click('[data-bulk="edit"]');
+    await page.waitForSelector('#bulkForm');
+    assert.ok((await page.textContent('.modal')).includes('2 attività'));
+    // toccando un campo, «Modifica» si spunta da solo
+    assert.strictEqual(await page.locator('.modal [data-apply="stato_compenso"]').isChecked(), false);
+    await page.selectOption('.modal [name="stato_compenso"]', 'previsto');
+    assert.strictEqual(await page.locator('.modal [data-apply="stato_compenso"]').isChecked(), true);
+    await shot('17-modifica-blocco');
+    await page.click('.modal footer .primary');
+    await expectToast('modificat');
+    await page.waitForSelector('[data-att]');
+    // nessuna selezione residua
+    assert.ok(await page.locator('#selBar').count() === 0);
+    await page.click('.nav button[data-go="compensi"]');
+    await page.waitForSelector('.stage');
+    assert.ok(!(await page.locator('.stage:has-text("Previsti")').textContent()).includes('0 compensi'), 'ora ci sono compensi previsti');
+  });
+
+  await step('compensi in blocco: emetti fattura e registra incasso su tutti i maturati', async () => {
+    await page.click('[data-stage="maturato"]');
+    await page.waitForSelector('[data-cmp]');
+    const before = await page.locator('.item[data-cmp]').count();
+    await page.click('[data-sel="on"]'); await page.click('[data-sel="all"]');
+    assert.ok((await page.textContent('#selBar')).includes(String(before)));
+    await page.click('[data-bulk="x0"]');
+    await page.waitForSelector('.modal:has-text("Emetti fattura a")');
+    await page.fill('.modal [name="numero"]', '9/2026');
+    await page.click('.modal footer .primary');
+    await expectToast('fatture emesse');
+    await page.waitForSelector('.modal:has-text("saltati")'); // elenco dei compensi saltati (senza fattura)
+    await page.click('.overlay:last-child footer .primary');
+    await page.waitForSelector('.stage');
+    await page.click('[data-stage="documentato"]'); await page.waitForSelector('[data-cmp]');
+    assert.ok(await page.locator('.item[data-cmp]').count() >= 1, 'documentati');
+    await page.click('[data-sel="on"]'); await page.click('[data-sel="all"]');
+    await page.click('[data-bulk="x1"]');
+    await page.waitForSelector('.modal:has-text("Registra incasso per")');
+    await page.click('.modal footer .primary');
+    await expectToast('incassi registrati');
+    if (await page.locator('.modal:has-text("saltati")').count()) await page.click('.overlay:last-child footer .primary');
+    await page.waitForSelector('.stage');
+    await page.click('[data-stage="incassato"]'); await page.waitForSelector('[data-cmp]');
+    assert.ok(await page.locator('.item[data-cmp]').count() >= before, 'incassati');
+  });
+
+  await step('eliminazione in blocco con conferma e motivi dei blocchi', async () => {
+    await page.click('.nav button[data-go="menu"]'); await page.click('#view [data-go="soggetti"]');
+    await page.waitForSelector('[data-sog]');
+    await page.click('[data-sel="on"]'); await page.click('[data-sel="all"]');
+    await page.click('[data-bulk="del"]');
+    await page.waitForSelector('.modal:has-text("Eliminare")');
+    await page.click('.overlay:last-child footer .danger');
+    await page.waitForSelector('.modal:has-text("non eliminati")');
+    assert.ok((await page.textContent('.modal')).includes('usato'), 'motivo del blocco');
+    await page.click('.overlay:last-child footer .primary');
   });
 
   await step('impostazioni: salvataggio e validazione percentuale', async () => {

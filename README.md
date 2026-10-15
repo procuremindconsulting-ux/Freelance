@@ -22,7 +22,7 @@ src/                    ← tutto il codice da caricare su Apps Script
   ImportExport.gs         import CSV (anteprima→conferma), export CSV, backup/ripristino JSON
   Api.gs                  doGet, controllo accessi, dispatcher api(), dashboard e report
   Index.html, Styles.html, App.html, ViewsA/B/C.html, Boot.html   interfaccia
-test/run.js             86 test automatici della logica server (Node)
+test/run.js             95 test automatici della logica server (Node)
 dev/                    simulatore di Apps Script + server locale + prova UI in Chromium
 docs/screens/           schermate dal simulatore locale
 TESTS.md                checklist di collaudo (cosa è verificato e cosa va provato su Google)
@@ -107,6 +107,7 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Spese e trasferte** | Costo effettivo (facoltativo), importo addebitato, importo riconosciuto: tre dati distinti. |
 | **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
 | **Importazione ed esportazione** | Inizializzazione, import CSV, export CSV, backup/ripristino JSON, registro importazioni. |
+| **Selezione multipla** | In ogni elenco (attività, clienti, servizi, opportunità, compensi, spese) «☑ Seleziona» permette di scegliere più elementi e: **modificare in blocco** con la stessa maschera di inserimento (ogni campo ha «Modifica», che si spunta da solo quando lo tocchi), **eliminare**, e per attività/compensi **emettere fattura** o **registrare incasso** su tutti. La modifica in blocco valida tutto prima: se un elemento non è valido non cambia nulla. |
 | **Impostazioni** | Trattamenti fiscali (fattura sì/no, accantonamento %, ritenuta %), arrotondamento, metodi di pagamento, categorie di servizio e di spesa. |
 
 ### Regole di calcolo (tutte verificate dai test)
@@ -116,7 +117,7 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 - **Importo manuale:** se digiti tu l'importo, resta «manuale» anche alle modifiche successive; «↺ Torna al calcolo automatico» ripristina il calcolo.
 - **Committente ≠ cliente:** il committente è precompilato uguale al cliente (o al committente predefinito del cliente) ma sempre modificabile; l'app mostra «committente uguale al cliente: sì/no». Il **pagatore effettivo** si registra sul singolo pagamento.
 - **Stato del compenso:** *Previsto* = prestazione solo pianificata; *Maturato* = prestazione svolta, ti spetta. Per le attività è maturato se la data è oggi o passata, previsto se futura (modificabile).
-- **Trattamento fiscale** (elenco in Impostazioni, scelto sul servizio e modificabile sulla singola attività): decide se si emette fattura, l'accantonamento % (25% per «Fattura - regime forfettario», 0 per gli altri) e la ritenuta (20% per «Fattura con ritenuta d'acconto», vuota = nessuna). Percentuali ritoccabili su servizio e compenso. «Nessuna fattura» salta il documento.
+- **Trattamento fiscale** (il primo dell'elenco, di serie «Fattura - regime forfettario», è il predefinito per servizi, attività e compensi; elenco in Impostazioni, scelto sul servizio e modificabile sulla singola attività): decide se si emette fattura, l'accantonamento % (25% per «Fattura - regime forfettario», 0 per gli altri) e la ritenuta (20% per «Fattura con ritenuta d'acconto», vuota = nessuna). Percentuali ritoccabili su servizio e compenso. «Nessuna fattura» salta il documento.
 - **Serbatoi (derivati, non si impostano a mano):** *Previsto* → *Maturato* (svolto; con fattura: non ancora fatturato) → *Documentato* (fattura emessa per l'intero importo) → *Incassato* (pagato per intero). *Da incassare* = maturati + documentati (residuo). Il metodo di pagamento non determina mai lo stato del documento.
 - **Nessun doppio conteggio:** un compenso è una riga sola anche con più pagamenti/documenti; una spesa è una riga sola anche se collegata sia ad attività sia ad opportunità.
 - **Maturato vs previsto:** i compensi «previsti» non entrano in maturato/da incassare.
@@ -187,7 +188,7 @@ Per aggiungere un campo in futuro: aggiungi la colonna in `Schema.gs`, ricarica 
 ## 7. Sviluppo e collaudo locale
 
 ```bash
-npm test                 # 86 test della logica server sul simulatore in memoria
+npm test                 # 95 test della logica server sul simulatore in memoria
 npm run test:ui          # prova dell'interfaccia in Chromium (mobile + desktop)  [richiede Playwright globale]
 npm run dev              # http://localhost:8787 con dati di esempio (solo simulatore)
 ```

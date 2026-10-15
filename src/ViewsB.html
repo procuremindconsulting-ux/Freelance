@@ -36,6 +36,7 @@ VIEWS.soggetti = async function (v, p, token) {
   bindFilters(v, f, () => render());
   $$('[data-sog]', v).forEach((b) => { b.onclick = () => openSoggetto(b.dataset.sog); });
   fab('Nuovo soggetto', () => openSoggetto(null));
+  selectable(v, { table: 'Soggetti', attr: 'sog', noun: 'soggetto', nouns: 'soggetti' });
 };
 /** after(saved): chiamata dopo il salvataggio (es. per selezionare il soggetto appena creato in un altro campo). */
 function openSoggetto(id, after, preset) {
@@ -75,11 +76,12 @@ VIEWS.servizi = async function (v, p, token) {
   bindFilters(v, f, () => render());
   $$('[data-srv]', v).forEach((b) => { b.onclick = () => openServizio(b.dataset.srv); });
   fab('Nuovo servizio', () => openServizio(null));
+  selectable(v, { table: 'Servizi', attr: 'srv', noun: 'servizio', nouns: 'servizi' });
 };
 function openServizio(id) {
   const rec = id ? S.srv[id] : null;
   const st = S.boot.settings || {};
-  const r = rec || { modalita_prezzo: 'oraria', arrotondamento_min: st.arrotondamento_default_min, durata_giornata_min: st.durata_giornata_default_min, attivo: 'si', colore: '#0f766e' };
+  const r = rec || { modalita_prezzo: 'oraria', arrotondamento_min: st.arrotondamento_default_min, durata_giornata_min: st.durata_giornata_default_min, attivo: 'si', colore: '#0f766e', trattamento_fiscale: defaultRegimeName() };
   const body = '<div class="form" id="srvForm">' + fInput('nome', 'Nome', r.nome, { req: true, cls: 'half-sm' }) + fInput('codice', 'Codice', r.codice, { cls: 'half-sm', ph: 'es. CONS01', hint: 'Lettere e numeri, univoco' }) +
     fCombo('categoria', 'Categoria', optCategorie(), r.categoria, { cls: 'full', ph: 'Scrivi o scegli…', create: createCategoria, createLabel: 'Aggiungi categoria', hint: 'Scrivendo un nome nuovo puoi aggiungerlo all\'elenco; l\'elenco si gestisce anche da Impostazioni.' }) +
     fInput('descrizione', 'Descrizione', r.descrizione, { cls: 'full' }) +
@@ -122,6 +124,7 @@ VIEWS.opportunita = async function (v, p, token) {
   bindFilters(v, f, () => render());
   $$('[data-opp]', v).forEach((b) => { b.onclick = () => openOppDetail(b.dataset.opp); });
   fab('Nuova opportunità', () => openOppForm(null));
+  selectable(v, { table: 'Opportunita', attr: 'opp', noun: 'opportunità', nouns: 'opportunità' });
 };
 function openOppForm(id, preset) {
   const rec = id ? S.opp[id] : null;
@@ -188,6 +191,9 @@ VIEWS.compensi = async function (v, p, token) {
   bindFilters(v, f, () => render());
   $$('[data-stage]', v).forEach((b) => { b.onclick = () => { f.stage = b.dataset.stage; render(); }; });
   $$('[data-cmp]', v).forEach((b) => { b.onclick = () => openCompenso(b.dataset.cmp); });
+  const cfg = { table: 'Compensi', attr: 'cmp', noun: 'compenso', nouns: 'compensi' };
+  cfg.extra = COMPENSO_ACTIONS(cfg);
+  selectable(v, cfg);
 };
 /** Modifica di un compenso (o creazione dal pannello di un'opportunità). */
 function openCompensoForm(id, preset) {
@@ -202,7 +208,7 @@ function openCompensoForm(id, preset) {
       (r.attivita_id ? '<div class="full small muted">Collegato a un\'attività. Modificare l\'importo qui lo rende «manuale» anche nell\'attività.</div>' : '') +
       (r.opportunita_id ? '<div class="full small muted">Collegato all\'opportunità: ' + esc(nOpp(r.opportunita_id)) + '</div>' : '') +
       '<div class="sect">Fiscalità</div>' +
-      fSelect('trattamento_fiscale', 'Trattamento fiscale', optRegimi('Scegli…'), r.trattamento_fiscale, { cls: 'full', req: true }) + '<div class="full small muted" id="cfReg"></div>' +
+      fSelect('trattamento_fiscale', 'Trattamento fiscale', optRegimi(), r.trattamento_fiscale || defaultRegimeName(), { cls: 'full', req: true }) + '<div class="full small muted" id="cfReg"></div>' +
       fInput('accantonamento_pct', 'Accantonamento % (vuoto = quello del trattamento)', r.accantonamento_pct, { type: 'number', min: 0, max: 100, step: '0.5' }) +
       fInput('ritenuta_pct', 'Ritenuta % (vuoto = quella del trattamento)', r.ritenuta_pct, { type: 'number', min: 0, max: 100, step: '0.5' }) +
       fArea('note', 'Note', r.note, { cls: 'full' }) + '</div>';
@@ -288,6 +294,7 @@ VIEWS.spese = async function (v, p, token) {
   bindFilters(v, f, () => render());
   $$('[data-spe]', v).forEach((b) => { b.onclick = () => openSpesa(b.dataset.spe); });
   fab('Nuova spesa', () => openSpesa(null));
+  selectable(v, { table: 'Spese', attr: 'spe', noun: 'spesa', nouns: 'spese' });
 };
 async function openSpesa(id, preset) {
   let rec = null;

@@ -23,7 +23,7 @@ function checkVersion_(existing, input) {
 
 // ---------- generico (Soggetti, Servizi, Opportunita, Spese ...) ----------
 
-function saveGeneric_(table, input, hooks) {
+function saveGeneric_(table, input, hooks, dry) {
   var ctx = settingsCtx_();
   var existing = input.id ? findById_(table, input.id) : null;
   if (input.id && !existing) throw new AppError('NON_TROVATO', 'Record non trovato: ' + input.id);
@@ -33,6 +33,7 @@ function saveGeneric_(table, input, hooks) {
   var res = normalizeRecord_(table, merged, ctx, { isUpdate: !!existing });
   failIf_(res.errors);
   var rec = res.rec;
+  if (dry) return rec; // solo validazione: nessuna scrittura
   if (existing) {
     rec.id = existing.id; rec.creato_il = existing.creato_il;
     stamp_(rec, false);
@@ -46,7 +47,7 @@ function saveGeneric_(table, input, hooks) {
   return rec;
 }
 
-function saveSoggetto_(input) {
+function saveSoggetto_(input, dry) {
   return saveGeneric_('Soggetti', input, {
     before: function (m, ex) {
       if (m.id && m.committente_predefinito_id === m.id) m.committente_predefinito_id = '';
@@ -76,23 +77,23 @@ function servizioChecks_(m, ctx, batchCodes) {
   }
   m.codice = cod;
   var reg = regimeByName_({ regimi: parseRegimi_(ctx.settings) }, m.trattamento_fiscale);
-  if (m.modalita_prezzo !== 'nessuno' && !reg) errors.push('Scegli il trattamento fiscale del servizio (serve per i compensi)');
-  else if (!isBlank_(m.trattamento_fiscale) && !reg) errors.push('Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
+  if (!isBlank_(m.trattamento_fiscale) && !reg) errors.push('Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
+  if (!reg && isBlank_(m.trattamento_fiscale) && m.modalita_prezzo !== 'nessuno') reg = defaultRegime_(ctx.settings); // predefinito: il primo (forfettario)
   if (reg) m.trattamento_fiscale = reg.nome;
   return errors;
 }
 
-function saveServizio_(input) {
+function saveServizio_(input, dry) {
   return saveGeneric_('Servizi', input, {
     before: function (m, ex, ctx) {
       if (!ex) servizioDefaults_(m, ctx);
       failIf_(servizioChecks_(m, ctx));
       return m;
     }
-  });
+  }, dry);
 }
 
-function saveOpportunita_(input) {
+function saveOpportunita_(input, dry) {
   return saveGeneric_('Opportunita', input, {
     before: function (m) {
       if (!m.data_apertura) m.data_apertura = todayRome_();
@@ -118,10 +119,10 @@ function spesaDefaults_(m, isNew, input) {
   return m;
 }
 
-function saveSpesa_(input) {
+function saveSpesa_(input, dry) {
   return saveGeneric_('Spese', input, {
     before: function (m, ex) { return spesaDefaults_(m, !ex, input); }
-  });
+  }, dry);
 }
 
 // ---------- attività ----------
@@ -204,7 +205,8 @@ function prepareAttivita_(input, existing, ctx) {
   tmp.importo_compenso = importo === null ? '' : importo;
   tmp.compenso_tipo = tipo;
   if (importo !== null && importo < 0) res0.errors.push('Il compenso non può essere negativo');
-  if (importo !== null && !reg) res0.errors.push(isBlank_(m.trattamento_fiscale) ? 'Scegli il trattamento fiscale: serve per il compenso' : 'Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
+  if (importo !== null && !reg && isBlank_(m.trattamento_fiscale)) { reg = defaultRegime_(ctx.settings); if (reg) { tmp.trattamento_fiscale = reg.nome; tmp.fatturabile = reg.fattura; } }
+  if (importo !== null && !reg) res0.errors.push('Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
 
   // stato del compenso: prestazione svolta (maturato) o solo pianificata (previsto)
   var sc = input.stato_compenso === 'previsto' || input.stato_compenso === 'maturato' ? input.stato_compenso : '';
@@ -219,7 +221,8 @@ function derivedCompensoFields_(c, settings, docSum) {
   var reg = regimeByName_({ regimi: parseRegimi_(settings) }, c.trattamento_fiscale);
   var fattura = reg ? reg.fattura === 'si' : true;
   var imp = num_(c.importo_lordo);
-  var rit = !isBlank_(c.ritenuta_pct) || (reg && reg.ritenuta_pct !== null);
+  var ritPct = !isBlank_(c.ritenuta_pct) ? num_(c.ritenuta_pct) : (reg && reg.ritenuta_pct !== null ? reg.ritenuta_pct : 0);
+  var rit = ritPct > 0; // una ritenuta allo 0% è come nessuna ritenuta
   var sd = c.stato_compenso !== 'maturato' ? '' : (!fattura ? 'nessuna_fattura' : (imp > 0 && docSum + 0.004 >= imp ? 'emesso' : (docSum > 0 ? 'parziale' : 'da_emettere')));
   return { fatturabile: reg ? reg.fattura : 'da_verificare', ritenuta_applica: rit ? 'si' : 'no', stato_documento: sd };
 }
@@ -284,7 +287,7 @@ function markTimerRegistered_(timerId, attId) {
   updateRecord_('Timer', t);
 }
 
-function saveAttivita_(input) {
+function saveAttivita_(input, dry) {
   var ctx = settingsCtx_();
   var existing = input.id ? findById_('Attivita', input.id) : null;
   if (input.id && !existing) throw new AppError('NON_TROVATO', 'Attività non trovata');
@@ -295,6 +298,7 @@ function saveAttivita_(input) {
   }
   var p = prepareAttivita_(input, existing, ctx);
   var rec = p.rec;
+  if (dry) return rec;
   if (existing) { rec.id = existing.id; rec.creato_il = existing.creato_il; stamp_(rec, false); }
   else { rec.id = newId_('Attivita'); stamp_(rec, true); }
   var srv = rec.servizio_id ? findById_('Servizi', rec.servizio_id) : null;
@@ -314,7 +318,7 @@ function saveAttivita_(input) {
 
 // ---------- compensi / documenti / pagamenti ----------
 
-function saveCompenso_(input) {
+function saveCompenso_(input, dry) {
   var out = saveGeneric_('Compensi', input, {
     before: function (m, ex, ctx) {
       if (!m.data_maturazione) m.data_maturazione = todayRome_();
@@ -327,7 +331,8 @@ function saveCompenso_(input) {
         if (other) throw new AppError('DUPLICATO', 'Esiste già un compenso collegato a questa attività (' + other.id + ').');
       }
       var reg = regimeByName_({ regimi: parseRegimi_(ctx.settings) }, m.trattamento_fiscale);
-      if (!reg) throw new AppError('VALIDAZIONE', 'Scegli il trattamento fiscale del compenso.');
+      if (!reg && isBlank_(m.trattamento_fiscale)) reg = defaultRegime_(ctx.settings);
+      if (!reg) throw new AppError('VALIDAZIONE', 'Trattamento fiscale non presente nell\'elenco: ' + m.trattamento_fiscale);
       m.trattamento_fiscale = reg.nome;
       return m;
     },
@@ -341,8 +346,8 @@ function saveCompenso_(input) {
       }
       refreshCompensoDerived_(rec.id);
     }
-  });
-  return findById_('Compensi', out.id) || out;
+  }, dry);
+  return (out && out.id && findById_('Compensi', out.id)) || out;
 }
 
 /** Ricalcola fatturabile / stato documento / ritenuta del compenso da trattamento fiscale e documenti emessi. */
@@ -354,19 +359,20 @@ function refreshCompensoDerived_(compensoId) {
   if (ch) { stamp_(c, false); updateRecord_('Compensi', c); }
 }
 
-function saveDocumento_(input) {
+function saveDocumento_(input, dry) {
   var rec = saveGeneric_('Documenti', input, {
     before: function (m) {
       if (!m.data) m.data = todayRome_();
       if (!m.committente_id && m.compenso_id) { var c = findById_('Compensi', m.compenso_id); if (c) m.committente_id = c.committente_id; }
       return m;
     }
-  });
+  }, dry);
+  if (dry) return rec;
   refreshCompensoDerived_(rec.compenso_id);
   return rec;
 }
 
-function savePagamento_(input) {
+function savePagamento_(input, dry) {
   var warn = [];
   var rec = saveGeneric_('Pagamenti', input, {
     before: function (m) {
@@ -379,7 +385,7 @@ function savePagamento_(input) {
       var tot = sumField_(readTable_('Pagamenti').filter(function (p) { return p.compenso_id === r.compenso_id; }), 'importo');
       if (tot > num_(c.importo_lordo) + 0.004) warn.push('Attenzione: i pagamenti (' + tot.toFixed(2).replace('.', ',') + ' €) superano il compenso (' + num_(c.importo_lordo).toFixed(2).replace('.', ',') + ' €).');
     }
-  });
+  }, dry);
   rec._avvisi = warn;
   return rec;
 }
