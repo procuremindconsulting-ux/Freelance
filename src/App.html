@@ -288,6 +288,14 @@ function stageBar(stage, fattura, o) {
   return stepBar(steps, i, o);
 }
 
+/** Barra compatta a 4 colonne fisse (Previsto, Maturato, Documentato, Incassato): il blocco mancante resta vuoto, gli altri restano allineati. */
+function miniBar(stage, fattura, noFirst) {
+  const keys = ['previsto', 'maturato', 'documentato', 'incassato'];
+  const cur = Math.max(0, keys.indexOf(stage));
+  return '<span class="mbar" role="img" aria-label="Fase: ' + esc(lab(L.stage, stage)) + '">' + keys.map((k, i) => '<i class="' + ((k === 'documentato' && fattura === 'no') || (k === 'previsto' && noFirst) ? 'gh' : i < cur ? 'on' : i === cur ? 'cur' : '') + '"></i>').join('') + '</span>';
+}
+const EMPTY_MBAR = '<span class="mbar" aria-hidden="true"></span>';
+
 // ---------- colori delle categorie (10 tinte ben distinguibili) ----------
 const CAT_PALETTE = ['#2563eb', '#65a30d', '#0891b2', '#7c3aed', '#d97706', '#475569', '#92400e', '#db2777', '#dc2626', '#0f766e'];
 function catColorMap() { try { return JSON.parse((S.boot.settings || {}).colori_categorie || '{}'); } catch (e) { return {}; } }

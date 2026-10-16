@@ -531,3 +531,52 @@ function anticipoRilascia_(id) {
   Object.keys(comps).forEach(function (c) { refreshCompensoDerived_(c); });
   return { pagamenti: pay.length, documenti: docs.length };
 }
+
+
+/**
+ * Report sintetico dei compensi da contabilizzare: raggruppa per codice servizio e tariffa singola.
+ * p: {filters, ids?}. Con ids si considerano solo i compensi selezionati (tra quelli che rispettano i filtri).
+ * Giornate/ore: per i servizi a giornata = quantità; altrimenti ore fatturabili (e giornate equivalenti).
+ */
+function reportCompensi_(p) {
+  var f = p.filters || {}, ids = p.ids && p.ids.length ? p.ids : null;
+  var d = allData_(), st = readSettings_();
+  var attById = indexBy_(d.attivita, 'id'), srvById = indexBy_(d.servizi, 'id');
+  var defG = num_(st.durata_giornata_default_min) || 480;
+  var pick = {}; if (ids) ids.forEach(function (i) { pick[i] = true; });
+  var comps = compensiFiltrati_(f).filter(function (c) { return !ids || pick[c.id]; });
+  if (!comps.length) throw new AppError('VALIDAZIONE', 'Nessun compenso da includere nel report.');
+  var groups = {}, order = [], tot = { n: 0, giornate: 0, ore: 0, importo: 0 }, dmin = '', dmax = '';
+  comps.forEach(function (c) {
+    var att = attById[c.attivita_id] || null;
+    var sid = (att && att.servizio_id) || c._v.servizio_id, srv = sid ? srvById[sid] : null;
+    var modo = att ? (att.modalita_prezzo_snap || (srv && srv.modalita_prezzo) || '') : 'manuale';
+    var tar = att && !isBlank_(att.tariffa_snap) ? num_(att.tariffa_snap) : (srv && !att ? num_(srv.tariffa) : null);
+    var gmin = (att && num_(att.durata_giornata_snap)) || (srv && num_(srv.durata_giornata_min)) || defG;
+    var ore = 0, gg = 0;
+    if (att) {
+      var min = !isBlank_(att.durata_fatt_min) ? num_(att.durata_fatt_min) : num_(att.durata_min);
+      if (modo === 'giornaliera' && !isBlank_(att.quantita)) { gg = num_(att.quantita); ore = gg * gmin / 60; }
+      else { ore = min / 60; gg = min / gmin; }
+    }
+    var key = [srv ? srv.codice || srv.id : (att ? '' : 'manuale'), modo, tar === null ? '' : tar].join('|');
+    var g = groups[key];
+    if (!g) {
+      g = groups[key] = { codice: srv ? (srv.codice || '') : '', servizio: srv ? srv.nome : (att ? (att.descrizione || 'Attività senza servizio') : 'Compensi manuali'), modalita: modo, tariffa: tar, n: 0, giornate: 0, ore: 0, importo: 0 };
+      order.push(key);
+    }
+    var imp = num_(c.importo_lordo);
+    g.n++; g.giornate += gg; g.ore += ore; g.importo += imp;
+    tot.n++; tot.giornate += gg; tot.ore += ore; tot.importo += imp;
+    if (!dmin || c.data_maturazione < dmin) dmin = c.data_maturazione;
+    if (!dmax || c.data_maturazione > dmax) dmax = c.data_maturazione;
+  });
+  var gruppi = order.map(function (k) {
+    var g = groups[k]; g.giornate = Math.round(g.giornate * 100) / 100; g.ore = Math.round(g.ore * 100) / 100; g.importo = round2_(g.importo); return g;
+  }).sort(function (a, b) { return (a.codice || '~') < (b.codice || '~') ? -1 : ((a.codice || '~') > (b.codice || '~') ? 1 : 0); });
+  tot.giornate = Math.round(tot.giornate * 100) / 100; tot.ore = Math.round(tot.ore * 100) / 100; tot.importo = round2_(tot.importo);
+  var hd = ['Codice', 'Servizio', 'Modalità', 'N. movimenti', 'Giornate', 'Ore', 'Tariffa singola', 'Totale'];
+  var rows = gruppi.map(function (g) { return [g.codice, g.servizio, g.modalita, g.n, g.giornate, g.ore, g.tariffa === null ? '' : g.tariffa, g.importo]; });
+  rows.push(['', 'TOTALE', '', tot.n, tot.giornate, tot.ore, '', tot.importo]);
+  return { gruppi: gruppi, totali: tot, dal: dmin, al: dmax, csv: toCsv_(hd, rows), filename: stampName_('report_compensi', 'csv') };
+}

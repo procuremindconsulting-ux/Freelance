@@ -22,7 +22,7 @@ src/                    ← tutto il codice da caricare su Apps Script
   ImportExport.gs         import CSV (anteprima→conferma), export CSV, backup/ripristino JSON
   Api.gs                  doGet, controllo accessi, dispatcher api(), dashboard e report
   Index.html, Styles.html, App.html, ViewsA/B/C.html, Boot.html   interfaccia
-test/run.js             103 test automatici della logica server (Node)
+test/run.js             106 test automatici della logica server (Node)
 dev/                    simulatore di Apps Script + server locale + prova UI in Chromium
 docs/screens/           schermate dal simulatore locale
 TESTS.md                checklist di collaudo (cosa è verificato e cosa va provato su Google)
@@ -106,7 +106,8 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Compensi, documenti e pagamenti** | Non si inserisce nulla: l'elenco si compila dalle attività e i compensi si spostano tra i «serbatoi» **Previsto → Maturato → Documentato → Incassato**. Dentro ogni compenso emetti la fattura e registri gli incassi (parziali/multipli, metodo e pagatore). |
 | **Costi (spese)** | Solo il costo vivo (importo sostenuto), contato a prescindere dalla fatturazione. Indicatore di costi particolari; l'eventuale addebito al cliente si gestisce come attività/compenso. |
 | **Clienti e committenti** | Vista ad albero (predefinita: committenti con i clienti sotto), elenco con spunte di ruolo e committente abituale, «Luoghi» con indirizzo e tasti Condividi / Copia indirizzo (un solo indirizzo per soggetto). |
-| **Anticipi** | Importo ricevuto dal committente prima dell'incasso; si assegna ai compensi più vecchi (pagamento + documento se già fatturato) e si può annullare l'assegnazione. |
+| **Anticipi** | Movimenti come le attività: compaiono negli elenchi Attività e Compensi (💼), si creano con «Anticipo» e si assegnano spuntando i compensi da coprire (pagamento + documento se già fatturato); l'assegnazione si può annullare. |
+| **Report compensi** | Da Compensi: «Report» (tutti i filtrati) o selezione + «Report». Raggruppa per codice servizio e tariffa: giornate, ore, tariffa singola, totale; scarica CSV. |
 | **Colori** | 10 colori predefiniti legati alla categoria dell'attività, modificabili in Impostazioni. |
 | **Barre di avanzamento** | Compensi, attività e opportunità mostrano il percorso a blocchi. Invio in una maschera = Salva. |
 | **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
@@ -193,7 +194,7 @@ Per aggiungere un campo in futuro: aggiungi la colonna in `Schema.gs`, ricarica 
 ## 7. Sviluppo e collaudo locale
 
 ```bash
-npm test                 # 103 test della logica server sul simulatore in memoria
+npm test                 # 106 test della logica server sul simulatore in memoria
 npm run test:ui          # prova dell'interfaccia in Chromium (mobile + desktop)  [richiede Playwright globale]
 npm run dev              # http://localhost:8787 con dati di esempio (solo simulatore)
 ```

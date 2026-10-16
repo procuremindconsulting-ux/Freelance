@@ -13,9 +13,11 @@ const { startServer, seed } = require('./server.js');
 const SHOTS = process.argv.includes('--shots');
 const OUT = path.join(__dirname, '..', 'docs', 'screens');
 let passed = 0, failed = 0, lastToast = '';
+let shotPage = null;
 async function step(name, fn) {
   try { await fn(); passed++; console.log('  ✓ ' + name); }
-  catch (e) { failed++; console.log('  ✗ ' + name + '\n      ' + String(e.message || e).split('\n').slice(0, 3).join('\n      ') + (lastToast ? '\n      (ultimo avviso: ' + lastToast + ')' : '')); }
+  catch (e) { failed++; if (process.env.DBG && shotPage) console.log(await shotPage.evaluate(() => (() => { const b = document.querySelector('.modal footer .primary'); if (!b) return 'nobtn'; const r = b.getBoundingClientRect(); const e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return JSON.stringify(r) + ' hit=' + (e && e.outerHTML.slice(0, 120)) + ' vp=' + innerWidth + 'x' + innerHeight + ' wide=' + [...document.querySelectorAll('body *')].filter((x) => x.getBoundingClientRect().right > 392).slice(0, 6).map((x) => x.tagName + '.' + x.className + '#' + x.id + ':' + Math.round(x.getBoundingClientRect().right)).join(','); })() + ' | ' + document.querySelectorAll('[data-sel]').length + ' | ' + document.querySelectorAll('#selTop').length).catch(String));
+  if (SHOTS && shotPage) await shotPage.screenshot({ path: path.join(OUT, 'fail-' + failed + '.png') }).catch(() => {}); console.log('  ✗ ' + name + '\n      ' + String(e.message || e).split("\n").slice(0, (process.env.DBG ? 14 : 3)).join('\n      ') + (lastToast ? '\n      (ultimo avviso: ' + lastToast + ')' : '')); }
 }
 
 (async () => {
@@ -25,7 +27,7 @@ async function step(name, fn) {
   const url = 'http://localhost:' + server.address().port + '/';
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM || undefined, args: ['--no-sandbox'] });
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, locale: 'it-IT', timezoneId: 'Europe/Rome' });
-  const page = await ctx.newPage();
+  const page = await ctx.newPage(); shotPage = page;
   const errors = [];
   page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
@@ -328,6 +330,49 @@ async function step(name, fn) {
     await page.waitForSelector('[data-tree]');
   });
 
+  await step('compensi: righe compatte con barra a 4 colonne allineate, filtro cliente, report sintetico con CSV', async () => {
+    await page.click('.nav button[data-go="menu"]'); await page.click('.nav button[data-go="compensi"]').catch(() => {});
+    await page.evaluate(() => { go('compensi'); });
+    await page.waitForSelector('.item.cmp[data-cmp]');
+    assert.ok(await page.locator('#view [name="cliente_id"]').count() >= 1, 'filtro cliente');
+    const info = await page.evaluate(() => [...document.querySelectorAll('.item.cmp[data-cmp]')].map((it) => { const m = it.querySelector('.mbar'); const r = m.getBoundingClientRect(); return { n: m.children.length, x: Math.round(r.left), w: Math.round(r.width), h: Math.round(it.getBoundingClientRect().height) }; }));
+    assert.ok(info.length >= 1);
+    assert.ok(info.every((x) => x.n === 4 && x.x === info[0].x && x.w === info[0].w), 'barre allineate: ' + JSON.stringify(info));
+    assert.ok(info.every((x) => x.h < 75), 'righe compatte: ' + JSON.stringify(info.map((x) => x.h)));
+    assert.ok(await noOverflow(), 'nessuno scroll orizzontale');
+    await page.locator('.item.cmp[data-cmp]').first().scrollIntoViewIfNeeded(); await page.evaluate(() => window.scrollBy(0, -80));
+    await shot('18-compensi-compatti');
+    await page.click('#repCmp');
+    await page.waitForSelector('.modal:has-text("Report compensi")');
+    const t = await page.textContent('.modal');
+    assert.ok(t.includes('Totale') && t.includes('Codice'), t.slice(0, 200));
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal footer .primary')]);
+    assert.ok(dl.suggestedFilename().startsWith('report_compensi'));
+    await page.click('.modal footer button:has-text("Chiudi")');
+  });
+
+  await step('anticipi come movimenti: riga in Attività e Compensi, assegnazione scegliendo i compensi', async () => {
+    await page.evaluate(async () => {
+      const s = Object.values(S.srv).find((x) => x.modalita_prezzo === 'oraria' && x.tariffa);
+      const cl = Object.values(S.sog).find((x) => !x.committente_predefinito_id);
+      await api('save', { table: 'Attivita', record: { data: ymdNow(), durata_min: 60, cliente_id: cl.id, servizio_id: s.id } });
+      await api('save', { table: 'Anticipi', record: { committente_id: cl.id, importo: 30, metodo: 'bonifico', data: ymdNow() } });
+      S.filters.att.periodo = 'tutto'; go('attivita');
+    });
+    await page.waitForSelector('.item.antrow');
+    assert.ok((await page.textContent('.item.antrow')).includes('Anticipo'));
+    await page.locator('.item.antrow').first().scrollIntoViewIfNeeded(); await shot('19-attivita-anticipo');
+    await page.evaluate(() => { go('compensi'); });
+    await page.waitForSelector('.item.antrow');
+    await page.click('.item.antrow');
+    await page.waitForSelector('#aAss');
+    await page.click('#aAss');
+    await page.waitForSelector('.modal:has-text("Assegna anticipo")');
+    assert.ok(await page.locator('.modal [data-pick]').count() >= 1);
+    await page.click('.modal footer .primary');
+    await expectToast('Assegnati');
+  });
+
   await step('report: totali e definizioni, nessun overflow', async () => {
     await page.click('.nav button[data-go="menu"]');
     await page.click('#view [data-go="report"]');
@@ -415,6 +460,7 @@ async function step(name, fn) {
     const before = await page.locator('.item[data-cmp]').count();
     await page.click('[data-sel="on"]'); await page.click('[data-sel="all"]');
     assert.ok((await page.textContent('#selBar')).includes(String(before)));
+    assert.ok(await noOverflow(), 'barra di selezione senza overflow');
     await page.click('[data-bulk="x0"]');
     await page.waitForSelector('.modal:has-text("Emetti fattura a")');
     await page.fill('.modal [name="numero"]', '9/2026');

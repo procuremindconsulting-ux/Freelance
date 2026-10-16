@@ -96,8 +96,7 @@ function openSoggetto(id, after, preset) {
     '<div class="sect">Indirizzo</div>' +
     fInput('indirizzo', 'Via e numero civico', r.indirizzo, { cls: 'full' }) + fInput('cap', 'CAP', r.cap, { inputmode: 'numeric', cls: 'half-sm' }) + fInput('citta', 'Città', r.citta, { cls: 'half-sm' }) + fInput('provincia', 'Provincia', r.provincia, { cls: 'half-sm', ph: 'es. MI' }) +
     '<div class="sect">Contatti</div>' +
-    fInput('email', 'Email', r.email, { type: 'email' }) + fInput('telefono', 'Telefono', r.telefono, { type: 'tel' }) + fArea('note', 'Note', r.note, { cls: 'full' }) + '</div>' +
-    (rec ? '<div class="card" style="margin-top:12px" id="antBox"><div class="row between"><h3>Anticipi</h3><button class="btn sm" id="antAdd">+ Anticipo</button></div><div id="antList" class="muted small">Carico…</div></div>' : '');
+    fInput('email', 'Email', r.email, { type: 'email' }) + fInput('telefono', 'Telefono', r.telefono, { type: 'tel' }) + fArea('note', 'Note', r.note, { cls: 'full' }) + '</div>';
   const m = openModal({
     title: rec ? 'Modifica soggetto' : 'Nuovo soggetto', body, sticky: true,
     actions: [].concat(rec ? [{ label: 'Elimina', cls: 'danger', onClick: (mm) => removeWithConfirm('Soggetti', rec.id, 'il soggetto', true, mm) }] : []).concat([{ label: 'Salva', cls: 'primary', onClick: async (mm) => {
@@ -110,16 +109,6 @@ function openSoggetto(id, after, preset) {
       mm.close(); if (after) after(saved); else render();
     } }])
   });
-  if (rec) {
-    const paint = async () => {
-      const box = $('#antList', m.body); if (!box) return;
-      const rr = await call('list', { table: 'Anticipi', filters: { committente_id: rec.id } }, { silent: true }).catch(() => ({ rows: [] }));
-      box.innerHTML = rr.rows.length ? rr.rows.map((a) => '<button class="item" data-ant="' + esc(a.id) + '"><div class="row between"><span class="t">' + dIt(a.data) + (a.cliente_id ? ' · ' + esc(nSog(a.cliente_id)) : '') + '</span><span class="mono t">' + eur(a.importo) + '</span></div><div class="m">' + (a._u.residuo > 0 ? 'disponibile ' + eur(a._u.residuo) : 'assegnato per intero') + (a._u.fatturato ? ' · fatturato' : ' · non fatturato') + '</div></button>').join('') : 'Nessun anticipo. Registralo quando il committente ti riconosce una somma prima delle sue scadenze.';
-      $$('[data-ant]', box).forEach((b) => { b.onclick = () => openAnticipo(b.dataset.ant, paint); });
-    };
-    $('#antAdd', m.body).onclick = () => openAnticipoForm(null, { committente_id: rec.id }, paint);
-    paint();
-  }
 }
 
 // ---------- anticipi ----------
@@ -152,13 +141,52 @@ async function openAnticipo(id, done) {
     '<h3>Assegnazioni</h3>' + (d.assegnazioni.length ? d.assegnazioni.map((x) => '<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">' + dIt(x.data_compenso) + ' · ' + esc(x.descrizione) + ' · <b>' + eur(x.importo) + '</b></div>').join('') : '<div class="muted small">Non ancora assegnato a nessun compenso.</div>');
   const m = openModal({ title: 'Anticipo del ' + dIt(a.data), body });
   const reload = () => { m.close(); if (done) done(); render(); };
-  const ass = $('#aAss', m.body); if (ass) ass.onclick = async () => {
-    if (!(await confirmBox('Assegnare l\'anticipo?', 'Assegno fino a ' + eur(u.residuo) + ' ai compensi maturati di ' + nSog(a.committente_id) + (a.cliente_id ? ' (cliente ' + nSog(a.cliente_id) + ')' : '') + ', dal più vecchio. ' + (u.fatturato ? 'Le quote risulteranno fatturate e incassate.' : 'Le quote risulteranno incassate (nessun documento).') + ' Potrai annullare le assegnazioni.', 'Assegna'))) return;
-    let r; try { r = await call('anticipoAlloca', { anticipo_id: a.id }); } catch (e) { if (e.details && e.details.length) problemList('Nessun compenso a cui assegnare', e.details); return; }
-    toast('Assegnati ' + eur(r.importo) + ' a ' + r.assegnati + ' compensi', 'ok'); reload();
-  };
+  const ass = $('#aAss', m.body); if (ass) ass.onclick = () => { m.close(); openAnticipoAssegna(a, u, done); };
   const ril = $('#aRil', m.body); if (ril) ril.onclick = async () => { if (await confirmBox('Annullare le assegnazioni?', 'Vengono rimossi i pagamenti e le fatture generati da questo anticipo: i compensi tornano com\'erano.', 'Annulla assegnazioni', true)) { await call('anticipoRilascia', { id: a.id }); toast('Assegnazioni annullate', 'ok'); reload(); } };
   $('#aEd', m.body).onclick = () => { m.close(); openAnticipoForm(a, null, done); };
+}
+
+/** Assegna un anticipo scegliendo i compensi (di default: i più vecchi finché coprono l'importo). */
+async function openAnticipoAssegna(a, u, done) {
+  let r; try { r = await call('list', { table: 'Compensi', filters: { committente_id: a.committente_id, cliente_id: a.cliente_id || '' } }); } catch (e) { return; }
+  const el = r.rows.filter((c) => c._v.maturato && c._v.residuo > 0).sort((x, y) => (x.data_maturazione < y.data_maturazione ? -1 : 1));
+  if (!el.length) { toast('Nessun compenso maturato con residuo per ' + nSog(a.committente_id) + (a.cliente_id ? ' / ' + nSog(a.cliente_id) : ''), 'err'); return; }
+  let acc = 0; const pre = new Set();
+  el.forEach((c) => { if (acc + 0.004 < u.residuo) { pre.add(c.id); acc += c._v.residuo; } });
+  const rowsH = el.map((c) => '<label class="item cmp" style="display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" data-pick="' + esc(c.id) + '" data-res="' + c._v.residuo + '"' + (pre.has(c.id) ? ' checked' : '') + '><div style="min-width:0;flex:1"><div class="l1"><span class="t">' + esc(c.descrizione || 'Compenso') + '</span><span class="mono amt">' + eur(c._v.residuo) + '</span></div><div class="l2"><span class="d">' + dIt(c.data_maturazione) + '</span><span class="w">' + esc([nSog(c._v.cliente_id), c._v.stage === 'incassato' ? '' : lab(L.stage, c._v.stage)].filter(Boolean).join(' · ')) + '</span></div></div></label>').join('');
+  const m = openModal({
+    title: 'Assegna anticipo ' + eur(u.residuo), sticky: true,
+    body: '<div class="notice">Spunta i compensi su cui usare l\'anticipo: viene assegnato dal più vecchio, finché copre. ' + (u.fatturato ? 'Le quote risulteranno fatturate e incassate.' : 'Le quote risulteranno incassate (la fattura la emetti tu).') + '</div><div id="antSum" class="small" style="margin:8px 0"></div>' + rowsH,
+    actions: [{ label: 'Annulla', onClick: (mm) => mm.close() }, { label: 'Assegna', cls: 'primary', onClick: async (mm) => {
+      const ids = $$('[data-pick]:checked', mm.body).map((x) => x.dataset.pick);
+      if (!ids.length) { toast('Spunta almeno un compenso', 'err'); return; }
+      let x; try { x = await call('anticipoAlloca', { anticipo_id: a.id, compenso_ids: ids }, { silent: true }); } catch (e) { toast(e.message, 'err'); return; }
+      mm.close(); toast('Assegnati ' + eur(x.importo) + ' a ' + x.assegnati + ' compensi', 'ok'); if (done) done(); render();
+    } }]
+  });
+  const sum = () => {
+    const picked = $$('[data-pick]:checked', m.body).reduce((t, x) => t + Number(x.dataset.res), 0);
+    $('#antSum', m.body).innerHTML = 'Compensi spuntati: <b>' + eur(picked) + '</b> · anticipo disponibile <b>' + eur(u.residuo) + '</b>' + (picked > u.residuo ? ' · l\'ultimo resta coperto in parte' : picked < u.residuo ? ' · avanzano ' + eur(u.residuo - picked) : '');
+  };
+  m.body.addEventListener('change', sum); sum();
+}
+
+// =====================================================================
+// REPORT SINTETICO DEI COMPENSI
+// =====================================================================
+const n2 = new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 });
+const MOD_SHORT = { oraria: '€/h', giornaliera: '€/giorno', fisso: 'forfait', nessuno: '', manuale: 'manuale' };
+/** ids = compensi selezionati (o null: tutti quelli che rispettano i filtri della lista). */
+async function openReportCompensi(ids, f) {
+  const filters = Object.assign(srvFilterPayload(f), { stage: f.stage });
+  let r; try { r = await call('reportCompensi', { filters, ids: ids || [] }, { silent: true }); } catch (e) { toast(e.message, 'err'); return; }
+  const t = r.totali;
+  const body = '<div class="small muted" style="margin-bottom:8px">' + (ids ? ids.length + ' compensi selezionati' : t.n + ' compensi (tutti quelli mostrati)') + ' · dal ' + dIt(r.dal) + ' al ' + dIt(r.al) + '</div>' +
+    '<div class="tw"><table class="t rep"><thead><tr><th>Codice</th><th>Servizio</th><th class="r">N.</th><th class="r">Giorn.</th><th class="r">Ore</th><th class="r">Tariffa</th><th class="r">Totale</th></tr></thead><tbody>' +
+    r.gruppi.map((g) => '<tr><td class="mono">' + esc(g.codice || '—') + '</td><td>' + esc(g.servizio) + '</td><td class="r">' + g.n + '</td><td class="r">' + n2.format(g.giornate) + '</td><td class="r">' + n2.format(g.ore) + '</td><td class="r">' + (g.tariffa === null ? '—' : eur(g.tariffa) + ' <span class="muted">' + esc(MOD_SHORT[g.modalita] || '') + '</span>') + '</td><td class="r"><b>' + eur(g.importo) + '</b></td></tr>').join('') +
+    '</tbody><tfoot><tr><td></td><td><b>Totale</b></td><td class="r"><b>' + t.n + '</b></td><td class="r"><b>' + n2.format(t.giornate) + '</b></td><td class="r"><b>' + n2.format(t.ore) + '</b></td><td></td><td class="r"><b>' + eur(t.importo) + '</b></td></tr></tfoot></table></div>' +
+    '<p class="small muted">Ore = ore fatturabili (arrotondate); per i servizi a giornata = giornate × durata della giornata. Per gli altri servizi le giornate sono equivalenti (ore ÷ durata giornata).</p>';
+  openModal({ title: 'Report compensi', body, actions: [{ label: 'Chiudi', onClick: (m) => m.close() }, { label: '⬇ Scarica CSV', cls: 'primary', onClick: async () => { downloadText(r.filename, r.csv, 'text/csv'); toast('Report scaricato: ' + r.filename, 'ok'); } }] });
 }
 
 // =====================================================================
@@ -289,17 +317,29 @@ VIEWS.compensi = async function (v, p, token) {
   const amount = { previsto: by.previsto.importo, maturato: by.maturato.residuo, documentato: by.documentato.residuo, incassato: r.rows.filter((c) => c.stato_compenso === 'maturato').reduce((a, c) => a + c._v.incassato, 0) };
   const daIncassare = amount.maturato + amount.documentato;
   const rows = f.stage ? r.rows.filter((c) => c._v.stage === f.stage) : r.rows;
-  v.innerHTML = filterBar(f, { committente: true, q: true }) +
-    '<div class="notice">Qui <b>non si inserisce nulla</b>: i compensi nascono da soli dalle attività. Ogni compenso si sposta tra questi «serbatoi»: <b>Previsto</b> (pianificato) → <b>Maturato</b> (svolto) → <b>Documentato</b> (fattura emessa) → <b>Incassato</b> (pagato). Dentro ogni compenso emetti la fattura e registri gli incassi.</div>' +
-    '<div class="stages">' + STAGES.map((s) => '<button class="stage ' + (f.stage === s[0] ? 'on' : '') + '" data-stage="' + s[0] + '"><div class="l">' + s[1] + '</div><div class="v">' + eur(amount[s[0]]) + '</div><div class="n">' + by[s[0]].n + (by[s[0]].n === 1 ? ' compenso · ' : ' compensi · ') + esc(s[2]) + '</div></button>').join('') +
+  const an = (await call('list', { table: 'Anticipi', filters: { aperti: true, committente_id: f.committente_id, cliente_id: f.cliente_id } }, { silent: true }).catch(() => ({ rows: [] }))).rows;
+  if (stale(token)) return;
+  const antStrip = an.length ? '<h3 style="margin:4px 0 6px">Anticipi disponibili</h3>' + an.map(antItem).join('') : '';
+  v.innerHTML = filterBar(f, { cliente: true, committente: true, q: true }) +
+    '<details class="card" style="margin-bottom:8px"><summary><b>Come funziona</b></summary><div class="small" style="margin-top:6px">Qui <b>non si inserisce nulla</b>: i compensi nascono da soli dalle attività. Ogni compenso si sposta tra questi «serbatoi»: <b>Previsto</b> (pianificato) → <b>Maturato</b> (svolto) → <b>Documentato</b> (fattura emessa) → <b>Incassato</b> (pagato). Dentro ogni compenso emetti la fattura e registri gli incassi.</div></details>' +
+    '<div class="stages">' + STAGES.map((s) => '<button class="stage ' + (f.stage === s[0] ? 'on' : '') + '" data-stage="' + s[0] + '"><div class="l">' + s[1] + '</div><div class="v">' + eur(amount[s[0]]) + '</div><div class="n">' + by[s[0]].n + (by[s[0]].n === 1 ? ' compenso' : ' compensi') + '</div></button>').join('') +
     '<button class="stage ' + (f.stage === '' ? 'on' : '') + '" data-stage=""><div class="l">Da incassare</div><div class="v">' + eur(daIncassare) + '</div><div class="n">maturati + documentati · mostra tutti</div></button></div>' +
-    (rows.length ? rows.map((c) => '<button class="item" data-cmp="' + esc(c.id) + '"><div class="row between"><span class="t">' + esc(c.descrizione || 'Compenso') + '</span><span class="mono t">' + eur(c.importo_lordo) + '</span></div><div class="m">' + dIt(c.data_maturazione) + ' · ' + esc(nSog(c.committente_id) || 'senza committente') + (c._v.cliente_id && c._v.cliente_id !== c.committente_id ? ' · presso ' + esc(nSog(c._v.cliente_id)) : '') + '</div>' + stageBar(c._v.stage, c._v.fattura, { sm: true }) + '<div class="badges">' + (c._v.stato_documento ? '<span class="badge ' + (badgeCls[c._v.stato_documento] || '') + '">' + esc(lab(L.doc, c._v.stato_documento)) + '</span>' : '') +
-      (c._v.stato_incasso === 'parziale' ? '<span class="badge info">Incassato ' + eur(c._v.incassato) + ' · residuo ' + eur(c._v.residuo) + '</span>' : '') + '</div></button>').join('') : '<div class="empty">Nessun compenso in questo serbatoio.<br>I compensi compaiono quando registri attività con una tariffa.</div>');
+    antStrip +
+    '<div class="row" style="margin:2px 0 8px;justify-content:flex-end"><button class="btn sm" id="newAnt">💼 Anticipo</button><button class="btn sm" id="repCmp">📄 Report</button></div>' +
+    (rows.length ? rows.map((c) => {
+      const w = [nSog(c.committente_id) || 'senza committente', c._v.cliente_id && c._v.cliente_id !== c.committente_id ? 'presso ' + nSog(c._v.cliente_id) : ''].filter(Boolean).join(' · ');
+      const bd = (c._v.stato_documento && c._v.stato_documento !== 'emesso' ? '<span class="badge ' + (badgeCls[c._v.stato_documento] || '') + '">' + esc(lab(L.doc, c._v.stato_documento)) + '</span>' : '') +
+        (c._v.stato_incasso === 'parziale' ? '<span class="badge info" title="Residuo ' + eur(c._v.residuo) + '">Parziale</span>' : '');
+      return '<button class="item cmp" data-cmp="' + esc(c.id) + '"><div class="l1"><span class="t">' + esc(c.descrizione || 'Compenso') + '</span><span class="bd">' + bd + '</span><span class="mono amt">' + eur(c.importo_lordo) + '</span></div>' +
+        '<div class="l2"><span class="d">' + dIt(c.data_maturazione) + '</span>' + miniBar(c._v.stage, c._v.fattura) + '<span class="w">' + esc(w) + '</span></div></button>';
+    }).join('') : '<div class="empty">Nessun compenso in questo serbatoio.<br>I compensi compaiono quando registri attività con una tariffa.</div>');
   bindFilters(v, f, () => render());
   $$('[data-stage]', v).forEach((b) => { b.onclick = () => { f.stage = b.dataset.stage; render(); }; });
   $$('[data-cmp]', v).forEach((b) => { b.onclick = () => openCompenso(b.dataset.cmp); });
+  $('#newAnt', v).onclick = () => openAnticipoForm(null, { committente_id: f.committente_id, cliente_id: f.cliente_id });
+  $('#repCmp', v).onclick = () => openReportCompensi(null, f);
   const cfg = { table: 'Compensi', attr: 'cmp', noun: 'compenso', nouns: 'compensi' };
-  cfg.extra = COMPENSO_ACTIONS(cfg);
+  cfg.extra = COMPENSO_ACTIONS(cfg).concat([{ label: '📄 Report', run: (ids) => openReportCompensi(ids, f) }]);
   selectable(v, cfg);
 };
 /** Modifica di un compenso (o creazione dal pannello di un'opportunità). */

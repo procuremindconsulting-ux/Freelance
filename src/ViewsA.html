@@ -79,23 +79,30 @@ function groupTable(rows, title, o) {
 // ---------- elenco attività (riga) ----------
 function attItem(a) {
   const d = a._d || {};
-  const parts = [dIt(a.data)];
-  if (a.ora_inizio) parts.push(a.ora_inizio + (a.ora_fine ? '–' + a.ora_fine : ''));
+  const when = a.ora_inizio ? a.ora_inizio + (a.ora_fine ? '–' + a.ora_fine : '') : '';
   const dur = minTxt(a.durata_min) + (a.durata_fatt_min !== '' && a.durata_fatt_min !== a.durata_min && a.durata_fatt_min !== undefined ? ' (fatt. ' + minTxt(a.durata_fatt_min) + ')' : '');
   const who = [a.cliente_id ? nSog(a.cliente_id) : '', a.committente_id && a.committente_uguale === 'no' ? '→ ' + nSog(a.committente_id) : ''].filter(Boolean).join(' ');
   const srv = a.servizio_id ? S.srv[a.servizio_id] : null;
   const cat = a.categoria || (srv && srv.categoria) || '', col = catColor(cat);
-  return '<button class="item catstripe" style="--catc:' + esc(col || 'var(--line)') + '" data-att="' + esc(a.id) + '"><div class="row between"><span class="t">' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span>' : '') + esc(nSrv(a.servizio_id) || a.descrizione || 'Attività') + '</span>' +
-    '<span class="mono t nowrap">' + (a.importo_compenso !== '' && a.importo_compenso !== undefined ? eur(a.importo_compenso) : '') + '</span></div>' +
-    '<div class="m">' + esc(parts.join(' · ')) + ' · ' + esc(dur) + '</div>' +
-    '<div class="m">' + esc([who, a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : ''].filter(Boolean).join(' · ')) + '</div>' +
-    (a.descrizione && a.descrizione !== nSrv(a.servizio_id) ? '<div class="m">' + esc(a.descrizione) + '</div>' : '') +
-    (d.compenso_id ? stageBar(d.stage, a.fatturabile === 'no' ? 'no' : 'si', { sm: true }) : '') +
-    '<div class="badges">' + (cat ? '<span class="badge">' + esc(cat) + '</span>' : '') +
-    (d.compenso_id && d.stato_documento ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') + (d.stato_incasso === 'parziale' ? '<span class="badge info">Incasso parziale</span>' : '') +
-    (a.origine && a.origine !== 'manuale' ? '<span class="badge">' + esc(a.origine) + '</span>' : '') + '</div></button>';
+  const detail = [dur, when, who, a.opportunita_id ? '🎯 ' + nOpp(a.opportunita_id) : '', a.descrizione && a.descrizione !== nSrv(a.servizio_id) ? a.descrizione : ''].filter(Boolean).join(' · ');
+  const bd = (d.compenso_id && d.stato_documento && d.stato_documento !== 'emesso' ? '<span class="badge ' + (badgeCls[d.stato_documento] || '') + '">' + esc(lab(L.doc, d.stato_documento)) + '</span>' : '') +
+    (d.stato_incasso === 'parziale' ? '<span class="badge info">Parziale</span>' : '') + '';
+  return '<button class="item cmp catstripe" style="--catc:' + esc(col || 'var(--line)') + '" data-att="' + esc(a.id) + '" title="' + esc(cat) + '"><div class="l1"><span class="t">' + esc(nSrv(a.servizio_id) || a.descrizione || 'Attività') + '</span>' +
+    '<span class="bd">' + bd + '</span><span class="mono amt">' + (a.importo_compenso !== '' && a.importo_compenso !== undefined ? eur(a.importo_compenso) : '') + '</span></div>' +
+    '<div class="l2"><span class="d">' + dIt(a.data) + '</span>' + (d.compenso_id ? miniBar(d.stage, a.fatturabile === 'no' ? 'no' : 'si') : EMPTY_MBAR) + '<span class="w">' + esc(detail) + '</span></div></button>';
+}
+/** Riga di un anticipo (trattato come un movimento): barra Ricevuto → Fatturato → Assegnato nelle stesse colonne dei compensi. */
+function antItem(a) {
+  const u = a._u || {}, usato = u.usato || 0;
+  const stage = u.residuo <= 0 ? 'incassato' : u.fatturato ? 'documentato' : 'maturato';
+  const bd = u.fatturato ? '' : '<span class="badge warn">Non fatturato</span>';
+  const w = [nSog(a.committente_id), a.cliente_id ? 'per ' + nSog(a.cliente_id) : '', usato > 0 ? 'assegnati ' + eur(usato) : 'da assegnare ai compensi'].filter(Boolean).join(' · ');
+  return '<button class="item cmp antrow" data-antrow="' + esc(a.id) + '"><div class="l1"><span class="t">💼 Anticipo ' + esc(nSog(a.committente_id)) + '</span><span class="bd">' + bd + '</span><span class="mono amt">' + eur(a.importo) + '</span></div>' +
+    '<div class="l2"><span class="d">' + dIt(a.data) + '</span>' + miniBar(stage, 'si', true) + '<span class="w">' + esc(w + (u.residuo > 0 ? ' · disponibile ' + eur(u.residuo) : '')) + '</span></div></button>';
 }
 document.addEventListener('click', (e) => {
+  const an = e.target.closest("[data-antrow]");
+  if (an) { openAnticipo(an.dataset.antrow); return; }
   const b = e.target.closest('[data-att]');
   if (b) openAttivita(b.dataset.att);
 });
@@ -150,10 +157,15 @@ VIEWS.attivita = async function (v, p, token) {
   if (stale(token)) return;
   const tot = r.rows.reduce((a, x) => a + (Number(x.durata_min) || 0), 0);
   const eurTot = r.rows.reduce((a, x) => a + (Number(x.importo_compenso) || 0), 0);
+  const rg = rangeOf(f);
+  const anRows = (f.servizio_id || f.q || f.fatturabile) ? [] : (await call('list', { table: 'Anticipi', filters: { from: rg.from, to: rg.to, cliente_id: f.cliente_id, committente_id: f.committente_id } }, { silent: true }).catch(() => ({ rows: [] }))).rows;
+  if (stale(token)) return;
+  const merged = r.rows.map((x) => ({ d: x.data, h: attItem(x) })).concat(anRows.map((x) => ({ d: x.data, h: antItem(x) })));
+  merged.sort((x, y) => (x.d < y.d ? 1 : x.d > y.d ? -1 : 0));
   v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true, q: true, extra: [{ k: 'fatturabile', l: 'Fatturabile', opts: [['', 'Tutte'], ['si', 'Sì'], ['no', 'No'], ['da_verificare', 'Da verificare']] }] }) +
-    '<div class="row between" style="margin-bottom:8px"><span class="muted small">' + r.rows.length + ' attività · ' + minTxt(tot) + ' · compensi ' + eur(eurTot) + '</span></div>' +
+    '<div class="row between" style="margin-bottom:8px"><span class="muted small">' + r.rows.length + ' attività · ' + minTxt(tot) + ' · ' + eur(eurTot) + (anRows.length ? ' · ' + anRows.length + (anRows.length === 1 ? ' anticipo' : ' anticipi') : '') + '</span><button class="btn sm" id="newAnt">💼 Anticipo</button></div>' +
     (r.troncato ? '<div class="notice warn">Mostro solo le prime 600 attività: restringi il periodo.</div>' : '') +
-    (r.rows.length ? r.rows.map(attItem).join('') : '<div class="empty">Nessuna attività con questi filtri.<br>Tocca <b>+</b> per registrarne una.</div>');
+    (merged.length ? merged.map((x) => x.h).join('') : '<div class="empty">Nessuna attività con questi filtri.<br>Tocca <b>+</b> per registrarne una.</div>');
   bindFilters(v, f, () => render());
   fab('Nuova attività', () => openAttivita(null));
   const cfg = { table: 'Attivita', attr: 'att', noun: 'attività', nouns: 'attività' };

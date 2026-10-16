@@ -648,6 +648,40 @@ section('Anticipi, colori delle categorie, indirizzi, migrazioni');
 }
 
 // ------------------------------------------------------------------------------------
+section('Report sintetico dei compensi');
+{
+  const e = fresh();
+  e.state.now = Date.parse('2026-10-14T09:00:00Z');
+  const sil = mk.sog(e, 'Silvio', { ruoli: 'committente' });
+  const voss = mk.sog(e, 'Voss', { committente_predefinito_id: sil.id });
+  const cosma = mk.sog(e, 'Cosma', { committente_predefinito_id: sil.id });
+  const hr = mk.srv(e, 'Consulenza', 'oraria', 100, { codice: 'C1' });
+  const gg = mk.srv(e, 'Giornata', 'giornaliera', 400, { codice: 'G1', durata_giornata_min: 480 });
+  saveAtt(e, { data: '2026-06-01', durata_min: 90, cliente_id: voss.id, servizio_id: hr.id });
+  saveAtt(e, { data: '2026-06-02', durata_min: 60, cliente_id: voss.id, servizio_id: hr.id });
+  saveAtt(e, { data: '2026-06-03', durata_min: 480, quantita: 2, cliente_id: cosma.id, servizio_id: gg.id });
+  test('filtro compensi per cliente', () => {
+    assert.strictEqual(e.ok('list', { table: 'Compensi', filters: { cliente_id: voss.id } }).rows.length, 2);
+    assert.strictEqual(e.ok('list', { table: 'Compensi', filters: { cliente_id: cosma.id } }).rows.length, 1);
+  });
+  test('report: raggruppa per codice e tariffa, ore e giornate, totale, CSV', () => {
+    const r = e.ok('reportCompensi', { filters: {} });
+    const c1 = r.gruppi.find((g) => g.codice === 'C1'), g1 = r.gruppi.find((g) => g.codice === 'G1');
+    assert.strictEqual(c1.n, 2); assert.strictEqual(c1.ore, 2.5); assert.strictEqual(c1.tariffa, 100); assert.strictEqual(c1.importo, 250);
+    assert.strictEqual(g1.giornate, 2); assert.strictEqual(g1.ore, 16); assert.strictEqual(g1.importo, 800);
+    assert.strictEqual(r.totali.importo, 1050); assert.strictEqual(r.totali.n, 3);
+    assert.ok(r.csv.includes('TOTALE') && r.csv.includes('1050') && r.filename.endsWith('.csv'));
+  });
+  test('report: solo i compensi selezionati e i filtri; vuoto → errore', () => {
+    const rows = e.ok('list', { table: 'Compensi', filters: { cliente_id: cosma.id } }).rows;
+    const r = e.ok('reportCompensi', { filters: {}, ids: [rows[0].id] });
+    assert.strictEqual(r.totali.importo, 800); assert.strictEqual(r.gruppi.length, 1);
+    assert.strictEqual(e.ok('reportCompensi', { filters: { cliente_id: voss.id } }).totali.importo, 250);
+    assert.strictEqual(lastErr(e, 'reportCompensi', { filters: { cliente_id: 'XXX' } }).code, 'VALIDAZIONE');
+  });
+}
+
+// ------------------------------------------------------------------------------------
 section('Timer: cronometro e countdown');
 {
   const e = fresh();

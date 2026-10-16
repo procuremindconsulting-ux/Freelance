@@ -59,6 +59,7 @@ var HANDLERS = {
   bulkUpdate: W_(function (p) { return bulkUpdate_(p.table, p.ids, p.changes); }),
   bulkRemove: W_(function (p) { return bulkRemove_(p.table, p.ids); }),
   bulkIncasso: W_(function (p) { return bulkIncasso_(p); }),
+  reportCompensi: function (p) { return reportCompensi_(p); },
   anticipoAlloca: W_(function (p) { return anticipoAlloca_(p); }),
   anticipoRilascia: W_(function (p) { return anticipoRilascia_(p.id); }),
   bulkFattura: W_(function (p) { return bulkFattura_(p); }),
@@ -195,6 +196,18 @@ function sortDesc_(arr, keyFn) {
 
 var LIST_LIMIT = 600;
 
+/** Compensi (con vista calcolata _v) che rispettano i filtri della lista. */
+function compensiFiltrati_(f) {
+  var d2 = allData_(), ctx2 = buildCtx_(d2, readSettings_());
+  return d2.compensi.map(function (c) { return Object.assign({}, c, { _v: compensoView_(c, ctx2) }); }).filter(function (c) {
+    return inRange_(c.data_maturazione, f.from, f.to) &&
+      (!f.committente_id || c.committente_id === f.committente_id) && (!f.cliente_id || c._v.cliente_id === f.cliente_id) &&
+      (!f.servizio_id || c._v.servizio_id === f.servizio_id) && (!f.opportunita_id || c._v.opportunita_id === f.opportunita_id) &&
+      (!f.stato_incasso || c._v.stato_incasso === f.stato_incasso) && (!f.stage || c._v.stage === f.stage) && (!f.stato_documento || c._v.stato_documento === f.stato_documento) &&
+      (!f.stato_compenso || c.stato_compenso === f.stato_compenso) && matchQ_(f.q, [c.descrizione, c.note]);
+  });
+}
+
 function list_(table, f) {
   var rows;
   switch (table) {
@@ -215,14 +228,7 @@ function list_(table, f) {
       return { rows: rows, troncato: trunc };
     }
     case 'Compensi': {
-      var d2 = allData_(), ctx2 = buildCtx_(d2, readSettings_());
-      rows = d2.compensi.map(function (c) { return Object.assign({}, c, { _v: compensoView_(c, ctx2) }); }).filter(function (c) {
-        return inRange_(c.data_maturazione, f.from, f.to) &&
-          (!f.committente_id || c.committente_id === f.committente_id) && (!f.cliente_id || c._v.cliente_id === f.cliente_id) &&
-          (!f.servizio_id || c._v.servizio_id === f.servizio_id) && (!f.opportunita_id || c._v.opportunita_id === f.opportunita_id) &&
-          (!f.stato_incasso || c._v.stato_incasso === f.stato_incasso) && (!f.stage || c._v.stage === f.stage) && (!f.stato_documento || c._v.stato_documento === f.stato_documento) &&
-          (!f.stato_compenso || c.stato_compenso === f.stato_compenso) && matchQ_(f.q, [c.descrizione, c.note]);
-      });
+      rows = compensiFiltrati_(f);
       sortDesc_(rows, function (c) { return c.data_maturazione + c.creato_il; });
       return { rows: rows.slice(0, LIST_LIMIT), troncato: rows.length > LIST_LIMIT };
     }
@@ -245,7 +251,7 @@ function list_(table, f) {
     }
     case 'Anticipi': {
       var d3 = allData_(), ctx3 = buildCtx_(d3, readSettings_());
-      rows = d3.anticipi.filter(function (a) { return (!f.committente_id || a.committente_id === f.committente_id) && (!f.cliente_id || a.cliente_id === f.cliente_id); })
+      rows = d3.anticipi.filter(function (a) { return inRange_(a.data, f.from, f.to) && (!f.committente_id || a.committente_id === f.committente_id) && (!f.cliente_id || a.cliente_id === f.cliente_id); })
         .map(function (a) { return Object.assign({}, a, { _u: anticipoView_(a, ctx3) }); });
       if (f.aperti) rows = rows.filter(function (a) { return a._u.residuo > 0; });
       return { rows: sortDesc_(rows, function (a) { return a.data + a.creato_il; }) };

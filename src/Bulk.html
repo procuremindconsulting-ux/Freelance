@@ -98,16 +98,16 @@ function paintSel() {
   $$('.item[data-selid]').forEach((it) => it.classList.toggle('sel', S.sel.ids.has(it.dataset.selid)));
   const top = $('#selTop');
   if (top) top.innerHTML = on
-    ? '<span class="small"><b>' + n + '</b> selezionat' + (n === 1 ? 'o' : 'i') + '</span><div class="row"><button class="btn sm" data-sel="all">Seleziona tutti</button><button class="btn sm" data-sel="none">Nessuno</button><button class="btn sm primary" data-sel="done">Fine</button></div>'
+    ? '<span class="muted small">Tocca gli elementi per sceglierli</span>'
     : '<span class="muted small">' + $$('.item[data-selid]').length + ' ' + esc(cfg.nouns) + '</span><button class="btn sm" data-sel="on">☑ Seleziona</button>';
   let bar = $('#selBar');
   if (!on) { if (bar) bar.remove(); return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'selBar'; bar.className = 'selbar'; document.body.appendChild(bar); }
   const dis = n ? '' : ' disabled';
-  bar.innerHTML = '<span class="selcount"><b>' + n + '</b> selezionat' + (n === 1 ? 'o' : 'i') + '</span><div class="row">' +
+  bar.innerHTML = '<div class="row between" style="flex-wrap:nowrap"><span class="selcount"><b>' + n + '</b> selezionat' + (n === 1 ? 'o' : 'i') + '</span><div class="row" style="flex-wrap:nowrap"><button class="btn sm" data-sel="all">Tutti</button><button class="btn sm" data-sel="none">Nessuno</button><button class="btn sm primary" data-sel="done">Fine</button></div></div><div class="row">' +
     '<button class="btn sm primary" data-bulk="edit"' + dis + '>✎ Modifica</button>' +
     (cfg.extra || []).map((x, i) => '<button class="btn sm" data-bulk="x' + i + '"' + dis + '>' + esc(x.label) + '</button>').join('') +
-    '<button class="btn sm danger" data-bulk="del"' + dis + '>🗑 Elimina</button></div>';
+    '<button class="btn sm danger" data-bulk="del"' + dis + ' aria-label="Elimina" title="Elimina">🗑</button></div>';
 }
 
 function selToggle(id) { if (S.sel.ids.has(id)) S.sel.ids.delete(id); else S.sel.ids.add(id); paintSel(); }
@@ -255,8 +255,8 @@ async function bulkAnticipoForm(cfg, ids) {
   });
 }
 const COMPENSO_ACTIONS = (cfg) => [
-  { label: '🧾 Emetti fattura', run: (ids) => bulkFatturaForm(cfg, ids) },
-  { label: '💶 Registra incasso', run: (ids) => bulkIncassoForm(cfg, ids) },
-  { label: '💼 Usa anticipo', run: (ids) => bulkAnticipoForm(cfg, ids) }
+  { label: '🧾 Fattura', run: (ids) => bulkFatturaForm(cfg, ids) },
+  { label: '💶 Incasso', run: (ids) => bulkIncassoForm(cfg, ids) },
+  { label: '💼 Anticipo', run: (ids) => bulkAnticipoForm(cfg, ids) }
 ];
 </script>
