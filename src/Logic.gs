@@ -448,7 +448,7 @@ function removeRecord_(table, id) {
       if (countRefs_('Pagamenti', 'anticipo_id', id)) block('L\'anticipo è stato assegnato a dei compensi: usa «Annulla assegnazioni» prima di eliminarlo.');
       break;
     }
-    case 'Documenti': case 'Pagamenti': case 'Spese': break;
+    case 'Documenti': case 'Pagamenti': case 'Spese': case 'PianoIntroiti': case 'PianoSpese': break;
     default: block('Eliminazione non consentita per questa tabella.');
   }
   deleteRecord_(table, id);

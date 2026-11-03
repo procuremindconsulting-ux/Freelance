@@ -507,6 +507,148 @@ async function step(name, fn) {
     await shot('15-impostazioni');
   });
 
+
+  // ---------------------------------------------------------------- Pianificatore
+  await step('pianificatore: dal menu «Altro», tre schede e stima del mese successivo', async () => {
+    await page.click('.nav button[data-go="menu"]'); await page.click('#view [data-go="piano"]');
+    await page.waitForSelector('.plan .plan-hero');
+    const t = await page.textContent('#view');
+    ['Introiti', 'Spese', 'Report'].forEach((k) => assert.ok(t.includes(k), k));
+    assert.ok(t.includes('Incassi stimati a novembre 2026'), 'stima del mese successivo: ' + t.slice(0, 200));
+    assert.ok(t.includes('Stima dai compensi') && t.includes('Voci inserite a mano'));
+    assert.ok(await noOverflow(), 'nessuno scroll orizzontale');
+    await shot('22-piano-introiti');
+  });
+  await step('pianificatore: voce manuale ripetuta 3 mesi con la categoria «proventi piscina» già presente', async () => {
+    await page.click('.fab');
+    await page.waitForSelector('.modal [name="importo"]');
+    await page.fill('.modal [name="importo"]', '300');
+    await pick('.modal', 'categoria', 'piscina');
+    assert.strictEqual(await comboText('.modal', 'categoria'), 'proventi piscina');
+    await page.selectOption('.modal [name="ripeti"]', '3');
+    await page.click('.modal footer .primary');
+    await expectToast('3 voci create');
+    await page.waitForSelector('[data-pint]');
+    assert.ok((await page.textContent('#view')).includes('proventi piscina'));
+    await page.click('[data-pm="1"]'); await page.waitForSelector('[data-pint]');
+    assert.ok((await page.textContent('#view')).includes('novembre 2026'), 'mese successivo');
+    await page.click('[data-pm="0"]'); await page.waitForSelector('.plan-hero');
+  });
+  await step('pianificatore: ritardo di incasso modificabile, i compensi stimati si aprono', async () => {
+    await page.selectOption('[name="ritardo"]', '2');
+    await expectToast('Ritardo di incasso aggiornato');
+    await page.waitForSelector('[name="ritardo"]');
+    assert.strictEqual(await page.inputValue('[name="ritardo"]'), '2');
+    await page.selectOption('[name="ritardo"]', '1'); await expectToast('Ritardo di incasso aggiornato');
+    await page.waitForSelector('[name="ritardo"]');
+    await page.click('[data-pm="1"]'); await page.waitForSelector('.plan-hero');
+    assert.ok(await page.locator('[data-pcmp]').count() >= 1, 'compenso previsto stimato nel mese successivo');
+    await page.locator('[data-pcmp]').first().click();
+    await page.waitForSelector('.modal:has-text("Residuo da incassare")');
+    await page.click('.modal [data-x]');
+    await page.click('[data-pm="0"]'); await page.waitForSelector('.plan-hero');
+  });
+  await step('pianificatore: nuova spesa con categoria creata al volo', async () => {
+    await page.click('[data-ptab="spese"]'); await page.waitForSelector('#pImpTog');
+    await page.click('.fab');
+    await page.waitForSelector('.modal [name="importo"]');
+    await page.fill('.modal [name="importo"]', '450');
+    await page.fill('.modal [name="descrizione"]', 'Affitto studio');
+    await page.locator('.modal .combo:has([name="categoria"]) .combo-in').click();
+    await page.locator('.modal .combo:has([name="categoria"]) .combo-in').fill('affitto');
+    await page.locator('.modal .combo-item.create').click();
+    await expectToast('Categoria «affitto» creata');
+    assert.strictEqual(await comboText('.modal', 'categoria'), 'affitto');
+    await page.click('.modal footer .primary');
+    await expectToast('Salvato');
+    await page.waitForSelector('[data-pspe]');
+    const t = await page.textContent('#view');
+    assert.ok(t.includes('Affitto studio') && t.includes('450,00'), t.slice(0, 300));
+    await shot('23-piano-spese');
+  });
+  await step('pianificatore: importazione CSV spese con anteprima, duplicati, errori e nuova categoria', async () => {
+    await page.click('#pImpTog'); await page.waitForSelector('#pFile');
+    // file salvato da Excel in italiano (Windows-1252): gli accenti devono restare corretti
+    await page.setInputFiles('#pFile', { name: 'excel.csv', mimeType: 'text/csv', buffer: Buffer.from('data;descrizione;importo\n20/10/2026;Perché sì;3,50\n', 'latin1') });
+    await page.waitForSelector('#pGo');
+    assert.ok((await page.textContent('#pPrev')).includes('Perché sì'), 'accenti Windows-1252 letti correttamente');
+    const csv ='data;descrizione;importo;categoria\n' +
+      '15/10/2026;Assicurazione auto;-120,50;assicurazioni\n' + '16/10/2026;Caffè;1,20;\n' + '16/10/2026;Caffè;1,20;\n' +
+      '14/10/2026;Affitto studio;450;affitto\n' + '31/02/2026;Data impossibile;10;\n';
+    await page.setInputFiles('#pFile', { name: 'spese.csv', mimeType: 'text/csv', buffer: Buffer.from(csv, 'utf8') });
+    await page.waitForSelector('#pGo');
+    const t = await page.textContent('#pPrev');
+    assert.ok(t.includes('Nuove: 3') && t.includes('Duplicate (saltate): 1') && t.includes('Errori: 1'), t.slice(0, 300));
+    assert.ok(t.includes('assicurazioni') && t.includes('Verranno create'), 'nuova categoria annunciata');
+    await shot('24-piano-import');
+    await page.click('#pGo');
+    await expectToast('3 spese inserite');
+    await page.waitForSelector('[data-pspe]');
+    const v = await page.textContent('#view');
+    assert.ok(v.includes('Assicurazione auto') && v.includes('Importata'), 'righe importate');
+  });
+  await step('pianificatore: selezione multipla e modifica in blocco della categoria', async () => {
+    await page.click('[data-sel="on"]');
+    await page.locator('.item[data-pspe]:has-text("Caffè")').first().click();
+    await page.locator('.item[data-pspe]:has-text("Caffè")').nth(1).click();
+    await page.click('[data-bulk="edit"]');
+    await page.waitForSelector('.modal:has-text("Modifica in blocco")');
+    await pick('.modal', 'categoria', 'trasf');
+    await page.click('.modal footer .primary');
+    await expectToast('2 movimenti modificati');
+    await page.waitForSelector('[data-pspe]');
+    assert.ok((await page.locator('.item[data-pspe]:has-text("Caffè")').first().textContent()).includes('trasferta'));
+  });
+  await step('pianificatore: gestione categorie (aggiungi, in uso non rimovibile, rimuovi)', async () => {
+    await page.click('#pCats'); await page.waitForSelector('.modal:has-text("Categorie del pianificatore")');
+    await page.fill('[data-pnew="spesa"]', 'abbonamenti'); await page.click('[data-padd="spesa"]');
+    await expectToast('Categoria «abbonamenti» creata');
+    await page.waitForSelector('[data-prem="spesa"][data-nome="abbonamenti"]');
+    assert.ok(await page.locator('[data-prem="spesa"][data-nome="affitto"]').isDisabled(), 'affitto è in uso');
+    await page.click('[data-prem="spesa"][data-nome="abbonamenti"]');
+    await expectToast('Categoria rimossa');
+    await page.waitForFunction(() => !document.querySelector('[data-nome="abbonamenti"]'));
+    await page.click('.modal footer .primary');
+  });
+  await step('pianificatore: report con grafici mensili, saldi, categorie nei quattro periodi', async () => {
+    await page.click('[data-ptab="report"]'); await page.waitForSelector('.plan svg.chart');
+    const t = await page.textContent('#view');
+    ['Introiti e spese per mese', 'Saldo mensile', 'Progressivo', 'Spese per categoria', 'Ottobre 2026', 'Settembre 2026', 'Anno 2026', 'Anno 2025', 'affitto', 'Incassi stimati dai compensi a novembre 2026'].forEach((k) => assert.ok(t.includes(k), 'manca «' + k + '»'));
+    assert.ok(await page.locator('.plan svg.chart').count() >= 2, 'due grafici');
+    assert.ok(await noOverflow(), 'nessuno scroll orizzontale');
+    await shot('25-piano-report');
+    await page.evaluate(() => applyTheme('dark')); await shot('27-piano-report-dark'); await page.evaluate(() => applyTheme('auto'));
+    await page.click('[data-pcat="introiti"]'); await page.waitForSelector('.plan h3:has-text("Introiti per categoria")');
+    assert.ok((await page.textContent('#view')).includes('proventi piscina'), 'categoria introiti');
+    await page.selectOption('[name="range"]', 'prossimi12'); await page.waitForSelector('.plan svg.chart');
+    assert.ok((await page.locator('.plan tbody tr').count()) >= 12, '12 mesi in tabella');
+    await page.check('[name="soloOggi"]'); await page.waitForSelector('[name="soloOggi"]:checked');
+    await page.selectOption('[name="range"]', 'anno'); await page.waitForSelector('.plan svg.chart');
+  });
+  await step('pianificatore: modifica ed eliminazione di una voce', async () => {
+    await page.click('[data-ptab="spese"]'); await page.waitForSelector('[data-pspe]');
+    await page.locator('.item[data-pspe]:has-text("Assicurazione auto")').click();
+    await page.waitForSelector('.modal [name="importo"]');
+    assert.strictEqual(await page.inputValue('.modal [name="importo"]'), '120.5', 'il segno meno è stato ignorato');
+    await page.fill('.modal [name="importo"]', '130');
+    await page.click('.modal footer .primary'); await expectToast('Salvato');
+    await page.waitForSelector('[data-pspe]');
+    assert.ok((await page.textContent('#view')).includes('130,00'));
+    await page.locator('.item[data-pspe]:has-text("Assicurazione auto")').click();
+    await page.waitForSelector('.modal footer .danger'); await page.click('.modal footer .danger');
+    await page.waitForSelector('.modal:has-text("Eliminare")');
+    await page.click('.overlay:last-child footer .danger');
+    await expectToast('Eliminato');
+    await page.waitForFunction(() => !document.body.textContent.includes('Assicurazione auto'));
+  });
+  await step('pianificatore: le sezioni esistenti non sono cambiate (Costi, Dashboard)', async () => {
+    await page.click('.nav button[data-go="menu"]'); await page.click('#view [data-go="spese"]');
+    await page.waitForSelector('.kpis');
+    const t = await page.textContent('#view');
+    assert.ok(t.includes('Trasferta Milano') && !t.includes('Affitto studio') && !t.includes('Caffè'), 'i Costi non contengono le spese del pianificatore');
+    await page.click('.nav button[data-go="dashboard"]'); await page.waitForSelector('.kpis');
+  });
+
   await step('errori di rete: messaggio chiaro, nessun blocco', async () => {
     await page.route('**/rpc', (r) => r.abort());
     await page.click('.nav button[data-go="dashboard"]');
@@ -523,13 +665,21 @@ async function step(name, fn) {
   dp.on('pageerror', (e) => errors.push('desk pageerror: ' + e.message));
   await dp.goto(url);
   await dp.waitForSelector('.kpis');
-  await step('desktop: menu laterale con tutte le 11 sezioni, dashboard leggibile', async () => {
-    assert.strictEqual(await dp.locator('.nav button:visible').count(), 11);
+  await step('desktop: menu laterale con tutte le 12 sezioni, dashboard leggibile', async () => {
+    assert.strictEqual(await dp.locator('.nav button:visible').count(), 12);
     assert.ok(await dp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     if (SHOTS) await dp.screenshot({ path: path.join(OUT, '20-desktop-dashboard.png') });
     await dp.click('.nav button[data-go="attivita"]');
     await dp.waitForSelector('[data-att]');
     if (SHOTS) await dp.screenshot({ path: path.join(OUT, '21-desktop-attivita.png') });
+  });
+
+
+  await step('desktop: pianificatore, report leggibile senza scroll orizzontale', async () => {
+    await dp.click('.nav button[data-go="piano"]'); await dp.waitForSelector('.plan .plan-hero');
+    await dp.click('[data-ptab="report"]'); await dp.waitForSelector('.plan svg.chart');
+    assert.ok(await dp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    if (SHOTS) await dp.screenshot({ path: path.join(OUT, '26-desktop-piano-report.png'), fullPage: true });
   });
 
   await step('nessun errore JavaScript in console', async () => { const real = errors.filter((e) => !/Failed to load resource|net::ERR/.test(e)); assert.deepStrictEqual(real, [], real.join(' | ')); });

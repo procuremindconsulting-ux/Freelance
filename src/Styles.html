@@ -239,4 +239,36 @@ table.t tfoot td { border-top: 2px solid var(--line); border-bottom: 0; }
 .log { font-size: .85rem; background: var(--surface-2); border-radius: 10px; padding: 10px 12px; }
 .log div { padding: 2px 0; }
 @media (prefers-reduced-motion: reduce) { .progress.on::after, .spinner { animation: none; } }
+
+/* ---------- Pianificatore (classi .plan / .p*, nessuna regola esistente viene modificata) ---------- */
+.plan .seg { margin-bottom: 12px; }
+.plan .seg button[aria-selected="false"]:hover { background: var(--surface-2); }
+.pmonth { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.pmonth .btn { min-width: 48px; font-size: 1.2rem; }
+.pmonth .pm-mid { display: flex; flex-direction: column; align-items: center; min-width: 0; text-align: center; }
+.pmonth .pm-mid b { font-size: 1.1rem; }
+.plan-hero { background: var(--brand-soft); border-color: transparent; }
+.plan-hero .big { font-size: 1.9rem; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1.15; margin: 2px 0 4px; overflow-wrap: anywhere; }
+.prow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 8px 0; border-bottom: 1px solid var(--line); align-items: baseline; }
+.prow:last-child { border-bottom: 0; }
+.prow .pl { min-width: 0; overflow-wrap: anywhere; }
+.prow .pv { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.prow .ps { grid-column: 1 / -1; font-size: .78rem; color: var(--muted); }
+.pbar { grid-column: 1 / -1; height: 6px; background: var(--surface-2); border-radius: 3px; overflow: hidden; }
+.pbar i { display: block; height: 100%; border-radius: 3px; min-width: 2px; }
+.plan .legend { flex-wrap: wrap; row-gap: 4px; }
+.plan .legend i.plan-fut { opacity: .4; outline: 1px dashed currentColor; outline-offset: -1px; }
+.plan .chart { max-width: 640px; margin: 0 auto; }
+.plan .chart text { fill: var(--muted); }
+.plan .chart .cur { fill: var(--brand-soft); }
+.plan table.t td.neg { color: var(--bad); } .plan table.t td.pos { color: var(--ok); }
+.plan table.t tr.fut td:not(:first-child) { color: var(--muted); }
+.plan table.t td.dim { color: var(--muted); }
+.pchips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.pchip { display: inline-flex; align-items: center; gap: 4px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); font-size: .85rem; }
+.pchip.x { background: var(--brand-soft); }
+.pchip button { border: 0; background: none; cursor: pointer; padding: 0 2px; min-height: 28px; min-width: 28px; color: var(--muted); font-size: 1rem; }
+.pchip button:disabled { opacity: .35; cursor: not-allowed; }
+.padd { display: flex; gap: 8px; margin-bottom: 14px; }
+.padd input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 </style>

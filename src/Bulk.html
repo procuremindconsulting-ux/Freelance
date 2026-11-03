@@ -99,7 +99,7 @@ function paintSel() {
   const top = $('#selTop');
   if (top) top.innerHTML = on
     ? '<span class="muted small">Tocca gli elementi per sceglierli</span>'
-    : '<span class="muted small">' + $$('.item[data-selid]').length + ' ' + esc(cfg.nouns) + '</span><button class="btn sm" data-sel="on">☑ Seleziona</button>';
+    : '<span class="muted small">' + $$('.item[data-selid]').length + ' ' + esc($$('.item[data-selid]').length === 1 ? cfg.noun : cfg.nouns) + '</span><button class="btn sm" data-sel="on">☑ Seleziona</button>';
   let bar = $('#selBar');
   if (!on) { if (bar) bar.remove(); return; }
   if (!bar) { bar = document.createElement('div'); bar.id = 'selBar'; bar.className = 'selbar'; document.body.appendChild(bar); }

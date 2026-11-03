@@ -4,7 +4,7 @@
 
 Legenda: ✅ verificato col simulatore · 🔶 da verificare su Google · ➖ non applicabile
 
-## Verifiche automatiche (`npm test` → 106 ok · `npm run test:ui` → 30 ok)
+## Verifiche automatiche (`npm test` → 143 ok · `npm run test:ui` → 41 ok)
 
 | # | Punto richiesto (sez. 17 del prompt) | Stato | Dove |
 |---|---|---|---|
@@ -22,6 +22,22 @@ Legenda: ✅ verificato col simulatore · 🔶 da verificare su Google · ➖ no
 | 12 | Esportazione CSV, backup JSON, ripristino con validazione | ✅ + UI (download) | `Esportazione e backup` |
 | 13 | Layout mobile (390×844) e desktop (1280×800), nessuno scroll orizzontale, tema scuro | ✅ Chromium simulato · 🔶 su telefono reale | `dev/ui-test.js`, `docs/screens/` |
 | 14 | Timer dopo sospensione/riapertura pagina | ✅ (stato dai timestamp, reload pagina) · 🔶 sospensione reale del telefono | `Timer: …` |
+
+### Pianificatore (introiti, spese, report) — 37 test server + 11 passi UI
+
+| Punto | Stato | Dove |
+|---|---|---|
+| Fogli `PianoIntroiti`/`PianoSpese` e impostazioni predefinite (ritardo 1 mese, categoria «proventi piscina») | ✅ simulatore · 🔶 su Google | `Pianificatore: database…` |
+| Aggiornamento di un database già in uso: i fogli nuovi si aggiungono da soli, i dati restano | ✅ simulatore · 🔶 su Google | `aggiornamento di un database già in uso` |
+| Voci a mano: validazione server, conflitto, eliminazione, ripetizione mensile (28/29/30/31, tutto o niente, max 36) | ✅ + UI | `voce di introito…`, `ripetizione…` |
+| Categorie: dai compensi + create al volo, nessun doppione, nomi non validi, rimozione solo se inutilizzate | ✅ + UI | `categorie: creazione al volo…` |
+| Stima incassi: maturazione + N mesi, residuo di incassi parziali, arretrati nel mese corrente, previsti, ritardo 0/1/2 | ✅ (numeri verificati a mano) + UI | `Pianificatore: stima degli incassi…` |
+| Ritenuta indicata a parte, compenso senza servizio, storico giorni medi, anticipi non assegnati (stesso mese prima/dopo l'assegnazione) | ✅ | stessa sezione |
+| Report: serie mensile reale/stimata, saldi e progressivo, KPI, intervalli e validazione, categorie nei 4 periodi, «solo fino a oggi», database vuoto | ✅ + UI (mobile, desktop, tema scuro) | `Pianificatore: spese e report` |
+| Import CSV spese: anteprima senza scritture, errori, categorie nuove annunciate, duplicati «a conteggio», modalità «solo se tutto valido», intestazioni alternative, ID, file Windows‑1252 | ✅ + UI | `Pianificatore: importazione CSV…` |
+| Selezione multipla (modifica in blocco con lista bianca, tutto o niente, eliminazione) | ✅ + UI | `selezione multipla…` |
+| Backup/ripristino includono il Pianificatore; un backup vecchio si ripristina | ✅ | `Pianificatore: backup…` |
+| **Non interferenza**: report, dashboard, costi, compensi e attività identici prima/dopo l'uso del Pianificatore; le sue letture non scrivono nulla | ✅ + UI | `NON INTERFERENZA` |
 
 Altre garanzie testate: validazione lato server (date inesistenti, enum, riferimenti), conflitto di aggiornamento, eliminazioni con integrità, nessuna funzione di svuotamento, scritture sotto lock, account non autorizzato respinto, doGet con controllo accessi, parità del calcolo client/server, distinzione maturato/documentato/incassato, accantonamento e ritenuta, compensi «previsti», filtri per periodo/cliente/committente, anti formula‑injection nell'export CSV, errore di rete gestito in UI.
 
@@ -42,5 +58,14 @@ Esegui in ordine, sul **telefono Android (Chrome)** e una volta da **PC**:
 11. [ ] **Aggiungi alla schermata Home** da Chrome → l'icona apre l'app. *(Aspettati un collegamento, non una PWA completa: v. README.)*
 12. [ ] **Prestazioni:** con qualche centinaio di righe (anche da import) dashboard e liste restano sotto ~3 s.
 13. [ ] **Conflitto:** apri la stessa attività su due dispositivi, salva dal primo, poi dal secondo: il secondo riceve il messaggio di conflitto.
+
+### Pianificatore (da eseguire dopo aver pubblicato la nuova versione)
+
+14. [ ] **Aggiornamento:** apri l'URL `/exec`. Il database esistente si aggiorna da solo: nel foglio compaiono `PianoIntroiti` e `PianoSpese` con intestazioni, e i dati di prima (soggetti, attività, compensi…) sono intatti. Nelle `Impostazioni` compaiono `piano_ritardo_incasso_mesi` (1), `piano_categorie_entrate` («proventi piscina») e `piano_categorie_spese` (vuota).
+15. [ ] **Stima:** con compensi veri, apri Pianificatore → Introiti: «Incassi stimati a *mese successivo*» corrisponde ai compensi non incassati del mese corrente (a ritardo 1). Controlla un compenso parzialmente incassato (conta solo il residuo) e uno vecchio non pagato (compare come «oltre il termine» nel mese corrente).
+16. [ ] **Voci e ripetizione:** aggiungi una voce «proventi piscina» ripetuta 3 mesi: 3 righe in `PianoIntroiti`, date come testo `aaaa-mm-gg`, importo numerico.
+17. [ ] **Import CSV reale:** prova un estratto della tua banca (solo uscite, o con colonna «uscite»): intestazioni riconosciute, accenti corretti (UTF‑8 e Windows‑1252), anteprima coerente. Conferma e riconferma lo stesso file: la seconda volta 0 nuove. *(I formati reali delle banche variano: se il file ha righe di testo prima delle intestazioni va ripulito.)*
+18. [ ] **Report su telefono:** i due grafici e le tabelle restano leggibili, senza scroll orizzontale della pagina (le tabelle possono scorrere al loro interno).
+19. [ ] **Prestazioni:** con qualche centinaio di compensi e di spese, le tre schede si aprono in un tempo accettabile (ogni apertura rilegge i fogli come il resto dell'app).
 
 Se un punto fallisce, annota messaggio e passaggi: il codice è modulare e i test locali permettono di riprodurre quasi ogni problema di logica.

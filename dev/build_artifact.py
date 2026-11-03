@@ -14,7 +14,7 @@ def must_replace(text, old, new, label):
     return text.replace(old, new, 1)
 
 # --- codice server (stesso ordine dei test) ---
-gs = '\n'.join(rd(src / (n + '.gs')) for n in ['Core', 'Schema', 'Db', 'Logic', 'Bulk', 'Timer', 'Setup', 'ImportExport', 'Api'])
+gs = '\n'.join(rd(src / (n + '.gs')) for n in ['Core', 'Schema', 'Db', 'Logic', 'Bulk', 'Plan', 'Timer', 'Setup', 'ImportExport', 'Api'])
 assert '</script' not in gs
 
 # --- stili ---
@@ -41,7 +41,7 @@ body = must_replace(body, '<button class="timer-chip"', '<span class="save-state
 def script(name):
     t = rd(src / (name + '.html'))
     return re.search(r'<script>(.*)</script>', t, re.S).group(1)
-app, va, vb, vc, bulk, boot = (script(n) for n in ['App', 'ViewsA', 'ViewsB', 'ViewsC', 'Bulk', 'Boot'])
+app, va, vb, vc, bulk, plan, boot = (script(n) for n in ['App', 'ViewsA', 'ViewsB', 'ViewsC', 'Bulk', 'PlanViews', 'Boot'])
 
 vc = must_replace(vc, "Il database è il Google Sheet <b>' + esc((S.boot.ss_url || '').replace(/^.*\\/d\\//, '').slice(0, 10)) + '…</b> nel tuo Drive. Questo comando", "In questa versione di prova i dati sono salvati nell\\'archivio privato dell\\'artefatto (non su Google Sheets). Questo comando", 'testo database')
 vc = must_replace(vc, """<div id="iSetupOut" style="margin-top:10px"></div></div>' +""", """<div id="iSetupOut" style="margin-top:10px"></div></div>' +
@@ -74,6 +74,7 @@ html = f'''<title>Freelance Tracker</title>
 <script>{vb}</script>
 <script>{vc}</script>
 <script>{bulk}</script>
+<script>{plan}</script>
 <script>{over}</script>
 <script>{boot}</script>
 '''

@@ -159,6 +159,26 @@ var TABLES = {
       C_('opportunita_id', 'ref', { ref: 'Opportunita' }),
       C_('ricevuta_rif', 'text'), C_('note', 'text')].concat(SYS_COLS())
   },
+  // --- Pianificatore: tabelle proprie, separate da Spese/Compensi (nessuna interferenza con il resto dell'app) ---
+  PianoIntroiti: {
+    prefix: 'PIN', label: 'Pianificatore · introiti',
+    cols: [C_('id', 'text', { sys: true }),
+      C_('data', 'date', { req: true }),
+      C_('descrizione', 'text', { req: true }),
+      C_('categoria', 'text'),
+      C_('importo', 'num', { req: true, fmt: 'money', min: 0.01 }),
+      C_('note', 'text')].concat(SYS_COLS())
+  },
+  PianoSpese: {
+    prefix: 'PSP', label: 'Pianificatore · spese',
+    cols: [C_('id', 'text', { sys: true }),
+      C_('data', 'date', { req: true }),
+      C_('descrizione', 'text', { req: true }),
+      C_('categoria', 'text'),
+      C_('importo', 'num', { req: true, fmt: 'money', min: 0.01 }),
+      C_('origine', 'enum', { en: ['manuale', 'importazione'], def: 'manuale' }),
+      C_('note', 'text')].concat(SYS_COLS())
+  },
   Timer: {
     prefix: 'TMR', label: 'Timer',
     cols: [C_('id', 'text', { sys: true }),
@@ -182,9 +202,9 @@ var TABLES = {
 };
 
 /** Ordine di creazione/esportazione (rispetta le dipendenze tra tabelle). */
-var TABLE_ORDER = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Anticipi', 'Documenti', 'Pagamenti', 'Spese', 'Timer', 'ImportLog'];
+var TABLE_ORDER = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Anticipi', 'Documenti', 'Pagamenti', 'Spese', 'PianoIntroiti', 'PianoSpese', 'Timer', 'ImportLog'];
 /** Tabelle incluse nel backup JSON/ripristino (Timer e ImportLog esclusi). */
-var BACKUP_TABLES = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Anticipi', 'Documenti', 'Pagamenti', 'Spese'];
+var BACKUP_TABLES = ['Soggetti', 'Servizi', 'Opportunita', 'Attivita', 'Compensi', 'Anticipi', 'Documenti', 'Pagamenti', 'Spese', 'PianoIntroiti', 'PianoSpese'];
 
 var SETTINGS_SHEET = 'Impostazioni';
 var SETTINGS_HEADERS = ['chiave', 'valore', 'descrizione'];
@@ -205,7 +225,11 @@ var DEFAULT_SETTINGS = [
     { nome: 'Fattura - regime forfettario', fattura: 'si', accantonamento_pct: 25, ritenuta_pct: null },
     { nome: 'Fattura con ritenuta d\'acconto', fattura: 'si', accantonamento_pct: 0, ritenuta_pct: 20 },
     { nome: 'Nessuna fattura', fattura: 'no', accantonamento_pct: 0, ritenuta_pct: null }]),
-    'Trattamenti fiscali: se prevedono fattura, accantonamento % e ritenuta % (modificabili dalle Impostazioni)', 'regimi']
+    'Trattamenti fiscali: se prevedono fattura, accantonamento % e ritenuta % (modificabili dalle Impostazioni)', 'regimi'],
+  // Pianificatore (si gestiscono dalla sezione «Pianificatore»)
+  ['piano_ritardo_incasso_mesi', '1', 'Pianificatore: mesi tra la maturazione di un compenso e il suo incasso stimato (0-12)', 'int0'],
+  ['piano_categorie_entrate', 'proventi piscina', 'Pianificatore: categorie di introito create oltre a quelle dei compensi (separate da virgola)', 'text'],
+  ['piano_categorie_spese', '', 'Pianificatore: categorie di spesa create oltre a quelle dei costi (separate da virgola)', 'text']
 ];
 
 function tableDef_(t) {

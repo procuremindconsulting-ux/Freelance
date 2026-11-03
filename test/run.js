@@ -869,6 +869,368 @@ section('Esportazione e backup');
 }
 
 // ------------------------------------------------------------------------------------
+section('Pianificatore: database, voci, categorie');
+const planRows = (env, t) => JSON.parse(JSON.stringify(env.run(`readTable_('${t}')`)));
+{
+  const g = fresh();
+  test('database: fogli del pianificatore e impostazioni predefinite (ritardo 1 mese, categoria «proventi piscina»)', () => {
+    const names = g.spreadsheet().sheets.map((s) => s.name);
+    ['PianoIntroiti', 'PianoSpese'].forEach((n) => assert.ok(names.includes(n), 'manca ' + n));
+    const st = g.ok('bootstrap').settings;
+    assert.strictEqual(st.piano_ritardo_incasso_mesi, '1'); assert.strictEqual(st.piano_categorie_entrate, 'proventi piscina'); assert.strictEqual(st.piano_categorie_spese, '');
+    const cats = g.ok('planIntroiti', {}).categorie_disponibili;
+    assert.ok(cats.includes('proventi piscina') && cats.includes('consulenza'), 'categorie dai compensi + quella nuova');
+  });
+  test('aggiornamento di un database già in uso: i fogli nuovi si aggiungono da soli, i dati restano', () => {
+    const f = fresh(); mk.sog(f, 'Tizio');
+    const ss = f.spreadsheet(); ss.sheets = ss.sheets.filter((s) => !['PianoIntroiti', 'PianoSpese'].includes(s.name));
+    const b = f.ok('bootstrap');
+    assert.strictEqual(b.initialized, false);
+    assert.ok(b.problems.some((p) => p.includes('PianoIntroiti')));
+    assert.ok(!b.problems.some((p) => p.includes('«Impostazioni»')), 'percorso di aggiornamento automatico (non la schermata manuale)');
+    f.ok('setup');
+    assert.strictEqual(f.ok('bootstrap').initialized, true); assert.strictEqual(planRows(f, 'Soggetti').length, 1);
+    const again = f.ok('setup'); assert.strictEqual(again.ok, true);
+  });
+  test('voce di introito: data e importo normalizzati, categoria con la grafia esistente, descrizione dalla categoria', () => {
+    const r = g.ok('planSave', { table: 'PianoIntroiti', record: { data: '05/11/2026', importo: '300,5', categoria: 'PROVENTI PISCINA' } });
+    assert.strictEqual(r.creati, 1); assert.strictEqual(r.record.data, '2026-11-05'); near(r.record.importo, 300.5);
+    assert.strictEqual(r.record.categoria, 'proventi piscina'); assert.strictEqual(r.record.descrizione, 'proventi piscina');
+    assert.ok(r.record.id.startsWith('PIN-'));
+    assert.strictEqual(g.ok('get', { table: 'PianoIntroiti', id: r.record.id }).record.importo, 300.5);
+  });
+  test('validazione lato server: importo > 0, data reale, descrizione o categoria, tabella consentita', () => {
+    const bad = (rec, tab) => lastErr(g, 'planSave', { table: tab || 'PianoIntroiti', record: rec });
+    assert.strictEqual(bad({ data: '2026-11-05', importo: 0, categoria: 'x' }).code, 'VALIDAZIONE');
+    assert.strictEqual(bad({ data: '2026-11-05', importo: -5, categoria: 'x' }).code, 'VALIDAZIONE');
+    assert.strictEqual(bad({ data: '31/02/2026', importo: 5, categoria: 'x' }).code, 'VALIDAZIONE');
+    assert.strictEqual(bad({ data: '2026-11-05', importo: 5 }, 'PianoSpese').code, 'VALIDAZIONE', 'né descrizione né categoria');
+    assert.strictEqual(bad({ data: '2026-11-05', importo: 5, categoria: 'x' }, 'Compensi').code, 'TABELLA');
+    assert.strictEqual(lastErr(g, 'planSave', { table: 'PianoSpese', record: { id: 'PSP-NOPE', data: '2026-11-05', importo: 5, descrizione: 'x' } }).code, 'NON_TROVATO');
+  });
+  test('modifica con controllo di conflitto e eliminazione singola', () => {
+    const r = g.ok('planSave', { table: 'PianoSpese', record: { data: '2026-11-10', importo: 40, descrizione: 'Cena' } }).record;
+    const up = g.ok('planSave', { table: 'PianoSpese', record: Object.assign({}, r, { importo: 45 }) });
+    assert.strictEqual(up.creati, 0); near(up.record.importo, 45);
+    assert.strictEqual(lastErr(g, 'planSave', { table: 'PianoSpese', record: Object.assign({}, r, { importo: 50, aggiornato_il: '2000-01-01T00:00:00.000Z' }) }).code, 'CONFLITTO');
+    g.ok('remove', { table: 'PianoSpese', id: r.id }); assert.strictEqual(planRows(g, 'PianoSpese').length, 0);
+  });
+  test('ripetizione mensile: stesso giorno, ultimo giorno dei mesi corti; ignorata in modifica', () => {
+    const r = g.ok('planSave', { table: 'PianoSpese', record: { data: '2026-01-31', importo: 10, descrizione: 'Abbonamento', categoria: 'abbonamenti' }, ripeti: 4 });
+    assert.strictEqual(r.creati, 4);
+    assert.deepStrictEqual(planRows(g, 'PianoSpese').map((x) => x.data).sort(), ['2026-01-31', '2026-02-28', '2026-03-31', '2026-04-30']);
+    const mod = g.ok('planSave', { table: 'PianoSpese', record: Object.assign({}, r.record, { importo: 12 }), ripeti: 5 });
+    assert.strictEqual(mod.creati, 0); assert.strictEqual(planRows(g, 'PianoSpese').length, 4);
+    assert.strictEqual(g.run(`dateAddMonths_('2024-01-31', 1)`), '2024-02-29', 'anno bisestile');
+    assert.strictEqual(g.run(`ymAdd_('2026-11', 2)`), '2027-01'); assert.strictEqual(g.run(`ymAdd_('2026-01', -1)`), '2025-12');
+  });
+  test('ripetizione: tutto o niente, massimo 36 mesi', () => {
+    const n = planRows(g, 'PianoIntroiti').length;
+    assert.strictEqual(lastErr(g, 'planSave', { table: 'PianoIntroiti', record: { data: '2026-05-01', importo: 0, categoria: 'x' }, ripeti: 3 }).code, 'VALIDAZIONE');
+    assert.strictEqual(planRows(g, 'PianoIntroiti').length, n, 'nulla scritto');
+    assert.strictEqual(lastErr(g, 'planSave', { table: 'PianoIntroiti', record: { data: '2026-05-01', importo: 5, categoria: 'x' }, ripeti: 37 }).code, 'VALIDAZIONE');
+    assert.strictEqual(g.ok('planSave', { table: 'PianoIntroiti', record: { data: '2026-05-01', importo: 5, categoria: 'proventi piscina' }, ripeti: 36 }).creati, 36);
+  });
+  test('categorie: creazione al volo senza doppioni, nomi non validi respinti, rimozione solo se inutilizzata', () => {
+    const add = (tipo, nome) => g.ok('planCategoriaAdd', { tipo, nome });
+    assert.deepStrictEqual([add('spesa', 'Formazione').creata, add('spesa', 'formazione').nome, add('spesa', 'ENERGIA').nome], [true, 'Formazione', 'energia']);
+    assert.strictEqual(add('spesa', 'ENERGIA').creata, false, 'esiste già tra i costi');
+    assert.strictEqual(add('entrata', 'CONSULENZA').nome, 'consulenza');
+    ['a,b', 'a;b', '', 'x'.repeat(61)].forEach((n) => assert.strictEqual(lastErr(g, 'planCategoriaAdd', { tipo: 'spesa', nome: n }).code, 'VALIDAZIONE'));
+    assert.strictEqual(lastErr(g, 'planCategoriaAdd', { tipo: 'altro', nome: 'x' }).code, 'VALIDAZIONE');
+    const c = g.ok('planCategorie');
+    assert.ok(c.spese.base.some((x) => x.nome === 'energia') && c.spese.extra.some((x) => x.nome === 'Formazione'));
+    assert.ok(c.entrate.base.some((x) => x.nome === 'consulenza') && c.entrate.extra.some((x) => x.nome === 'proventi piscina'));
+    assert.strictEqual(lastErr(g, 'planCategoriaRemove', { tipo: 'spesa', nome: 'energia' }).code, 'VINCOLO', 'categoria dei costi: non si rimuove da qui');
+    g.ok('planSave', { table: 'PianoSpese', record: { data: '2026-06-01', importo: 5, descrizione: 'Corso', categoria: 'Formazione' } });
+    assert.strictEqual(lastErr(g, 'planCategoriaRemove', { tipo: 'spesa', nome: 'Formazione' }).code, 'VINCOLO', 'in uso');
+    assert.strictEqual(lastErr(g, 'planCategoriaRemove', { tipo: 'spesa', nome: 'abbonamenti' }).code, 'VINCOLO', 'creata dalla ripetizione e usata da 4 voci');
+    add('spesa', 'Temporanea');
+    g.ok('planCategoriaRemove', { tipo: 'spesa', nome: 'temporanea' });
+    assert.ok(!g.ok('planCategorie').spese.extra.some((x) => x.nome === 'Temporanea'), 'categoria inutilizzata rimossa');
+  });
+  test('una voce con categoria nuova la crea nell\'elenco (anche in modifica in blocco)', () => {
+    g.ok('planSave', { table: 'PianoIntroiti', record: { data: '2026-06-01', importo: 5, descrizione: 'Mancia', categoria: 'extra occasionali' } });
+    assert.ok(g.ok('planIntroiti', {}).categorie_disponibili.includes('extra occasionali'));
+  });
+}
+
+section('Pianificatore: stima degli incassi dai compensi');
+// Scenario a numeri verificabili a mano. Data simulata: 14/10/2026 → mese corrente 2026-10, successivo 2026-11, ritardo 1 mese.
+const E = fresh();
+{
+  const cli = mk.sog(E, 'Cliente A');
+  const cons = mk.srv(E, 'Consulenza', 'oraria', 50, { categoria: 'consulenza' });
+  const rip = mk.srv(E, 'Ripetizioni', 'oraria', 25, { categoria: 'ripetizioni', trattamento_fiscale: NOFAT });
+  const A = (data, min, srv) => saveAtt(E, { data, durata_min: min, cliente_id: cli.id, servizio_id: srv.id });
+  A('2026-09-10', 60, cons);          // 50  maturato, non incassato → stima ott (settembre + 1)
+  A('2026-08-20', 120, cons);         // 100 maturato, non incassato → arretrato (stima set, già passato) → messo in ott
+  A('2026-10-05', 60, cons);          // 50  → stima nov
+  const a4 = A('2026-10-10', 120, rip); // 50, incassati 20 il 12/10 → nov: solo il residuo 30
+  A('2026-10-20', 60, cons);          // 50  PREVISTO (data futura) → stima nov
+  A('2026-12-15', 120, cons);         // 100 PREVISTO → stima gen 2027
+  const c4 = E.ok('list', { table: 'Compensi' }).rows.find((c) => c.attivita_id === a4.id);
+  E.ok('save', { table: 'Pagamenti', record: { compenso_id: c4.id, importo: 20, metodo: 'bonifico', data: '2026-10-12' } });
+  E.ok('planSave', { table: 'PianoIntroiti', record: { data: '2026-11-05', importo: 300, categoria: 'proventi piscina' }, ripeti: 3 }); // nov, dic, gen 2027
+  [['2026-10-01', 450, 'affitto', 'Affitto studio'], ['2026-10-12', 80, 'energia', 'Bolletta'], ['2026-11-01', 90, 'Energia', 'Bolletta nov'], ['2025-12-05', 70, 'energia', 'Bolletta dic 2025']]
+    .forEach(([data, importo, categoria, descrizione]) => E.ok('planSave', { table: 'PianoSpese', record: { data, importo, categoria, descrizione } }));
+
+  test('mese corrente: incassato 20 (pagamento reale) + stima 150 (50 di settembre + 100 arretrato)', () => {
+    const o = E.ok('planIntroiti', {});
+    assert.strictEqual(o.mese, '2026-10'); assert.strictEqual(o.mese_corrente, '2026-10'); assert.strictEqual(o.mese_successivo, '2026-11');
+    near(o.totali.ricevuto, 20); near(o.totali.stimato, 150); near(o.totali.manuale, 0); near(o.totali.totale, 170);
+    const cat = (n) => o.categorie.find((c) => c.nome === n);
+    near(cat('consulenza').stimato, 150); near(cat('ripetizioni').ricevuto, 20);
+    assert.strictEqual(o.arretrati.n, 1); near(o.arretrati.importo, 100);
+    assert.ok(o.stime.some((s) => s.arretrato && Math.abs(s.importo - 100) < 0.005));
+  });
+  test('mese successivo: compensi di ottobre (maturati 80, di cui il residuo 30 di un incasso parziale, + previsto 50) = 130', () => {
+    const o = E.ok('planIntroiti', {});
+    near(o.prossimo.totale, 130); near(o.prossimo.maturati, 80); near(o.prossimo.previsti, 50); assert.strictEqual(o.prossimo.n, 3); near(o.prossimo.manuali, 300);
+    const n = E.ok('planIntroiti', { mese: '2026-11' });
+    near(n.totali.stimato, 130); near(n.totali.manuale, 300); near(n.totali.totale, 430); near(n.totali.ricevuto, 0);
+    assert.deepStrictEqual(n.stime.map((s) => s.importo).sort((a, b) => a - b), [30, 50, 50]);
+    const parz = n.stime.find((s) => s.importo === 30); near(parz.totale, 50, 'residuo di un compenso da 50');
+    assert.strictEqual(n.stime.filter((s) => s.previsto).length, 1); assert.strictEqual(n.voci.length, 1); assert.strictEqual(n.voci[0].categoria, 'proventi piscina');
+  });
+  test('categorie dei compensi dal servizio; mesi passati senza stime; mese non valido → mese corrente', () => {
+    const past = E.ok('planIntroiti', { mese: '2026-09' }); near(past.totali.totale, 0); assert.strictEqual(past.stime.length, 0);
+    assert.strictEqual(E.ok('planIntroiti', { mese: 'boh' }).mese, '2026-10');
+    const jan = E.ok('planIntroiti', { mese: '2027-01' }); near(jan.totali.stimato, 100, 'previsto di dicembre → gennaio'); near(jan.totali.manuale, 300);
+  });
+  test('compenso incassato per intero non viene stimato; «previsto» e «maturato» sono distinti', () => {
+    const f = fresh(); const c = mk.sog(f, 'C'); const s = mk.srv(f, 'S', 'fisso', 100, { categoria: 'consulenza' });
+    const a = saveAtt(f, { data: '2026-10-05', durata_min: 30, cliente_id: c.id, servizio_id: s.id });
+    near(f.ok('planIntroiti', { mese: '2026-11' }).totali.stimato, 100);
+    const cmp = f.ok('list', { table: 'Compensi' }).rows[0];
+    f.ok('save', { table: 'Pagamenti', record: { compenso_id: cmp.id, importo: 100, metodo: 'bonifico', data: '2026-10-13' } });
+    near(f.ok('planIntroiti', { mese: '2026-11' }).totali.stimato, 0, 'pagato: niente stima');
+    near(f.ok('planIntroiti', { mese: '2026-10' }).totali.ricevuto, 100);
+  });
+  test('ritardo configurabile: 0 mesi (stesso mese), 2 mesi; valori non validi respinti', () => {
+    ['x', -1, 1.5, 13, ''].forEach((v) => assert.strictEqual(lastErr(E, 'planSettings', { ritardo_mesi: v }).code, 'VALIDAZIONE', String(v)));
+    E.ok('planSettings', { ritardo_mesi: 0 });
+    let o = E.ok('planIntroiti', {});
+    assert.strictEqual(o.parametri.ritardo_mesi, 0); near(o.totali.stimato, 280, '50+100 arretrati + 50 + 30 + 50 previsto');
+    near(o.prossimo.totale, 0);
+    E.ok('planSettings', { ritardo_mesi: 2 });
+    o = E.ok('planIntroiti', {});
+    near(o.totali.stimato, 100, 'solo il compenso di agosto (agosto + 2 = ottobre, non più in ritardo)'); assert.strictEqual(o.arretrati.n, 0, 'con 2 mesi nessun compenso è oltre il termine');
+    near(E.ok('planIntroiti', { mese: '2026-11' }).totali.stimato, 50); near(E.ok('planIntroiti', { mese: '2026-12' }).totali.stimato, 130);
+    E.ok('planSettings', { ritardo_mesi: 1 });
+    near(E.ok('planIntroiti', {}).prossimo.totale, 130, 'ripristinato');
+  });
+  test('ritenuta d\'acconto: la stima resta al lordo, la ritenuta è indicata a parte', () => {
+    const h = fresh(); const c = mk.sog(h, 'C');
+    const sr = mk.srv(h, 'Consulenza R', 'oraria', 50, { categoria: 'consulenza', trattamento_fiscale: RIT });
+    saveAtt(h, { data: '2026-10-05', durata_min: 120, cliente_id: c.id, servizio_id: sr.id });
+    const n = h.ok('planIntroiti', {}).prossimo;
+    near(n.totale, 100); near(n.ritenuta, 20);
+  });
+  test('compenso senza servizio: categoria «Senza categoria»; storico: giorni medi tra maturazione e incasso', () => {
+    const h = fresh(); const c = mk.sog(h, 'C'); const s = mk.srv(h, 'S', 'fisso', 50, { categoria: 'consulenza' });
+    h.ok('save', { table: 'Compensi', record: { descrizione: 'Compenso a mano', data_maturazione: '2026-10-02', importo_lordo: 70, stato_compenso: 'maturato' } });
+    const cat = h.ok('planIntroiti', { mese: '2026-11' }).categorie.find((x) => x.vuota);
+    assert.ok(cat && cat.nome === 'Senza categoria'); near(cat.stimato, 70);
+    assert.strictEqual(h.ok('planIntroiti', {}).parametri.storico.n, 0);
+    const pay = (data, incasso) => { const a = saveAtt(h, { data, durata_min: 30, cliente_id: c.id, servizio_id: s.id }); const cm = h.ok('list', { table: 'Compensi' }).rows.find((x) => x.attivita_id === a.id); h.ok('save', { table: 'Pagamenti', record: { compenso_id: cm.id, importo: 50, metodo: 'bonifico', data: incasso } }); };
+    pay('2026-09-01', '2026-09-21'); pay('2026-08-10', '2026-09-09');
+    const st = h.ok('planIntroiti', {}).parametri.storico; assert.strictEqual(st.n, 2); assert.strictEqual(st.giorni, 25, '(20 + 30) / 2');
+  });
+  test('anticipo non assegnato = incasso già avvenuto alla sua data; assegnandolo il mese non cambia e la stima scende', () => {
+    const h = fresh(); const c = mk.sog(h, 'C'); const s = mk.srv(h, 'S', 'fisso', 100, { categoria: 'consulenza' });
+    saveAtt(h, { data: '2026-10-05', durata_min: 30, cliente_id: c.id, servizio_id: s.id });
+    const an = h.ok('save', { table: 'Anticipi', record: { committente_id: c.id, data: '2026-10-02', importo: 250, metodo: 'bonifico' } });
+    let o = h.ok('planIntroiti', {});
+    near(o.totali.ricevuto, 250); assert.strictEqual(o.categorie.find((x) => x.nome === 'Anticipi da assegnare').ricevuto, 250);
+    near(h.ok('planIntroiti', { mese: '2026-11' }).totali.stimato, 100);
+    h.ok('anticipoAlloca', { anticipo_id: an.id });
+    o = h.ok('planIntroiti', {});
+    near(o.totali.ricevuto, 250, 'stesso totale: 100 sul compenso (data dell\'anticipo) + 150 ancora da assegnare');
+    near(o.categorie.find((x) => x.nome === 'consulenza').ricevuto, 100); near(o.categorie.find((x) => x.nome === 'Anticipi da assegnare').ricevuto, 150);
+    near(h.ok('planIntroiti', { mese: '2026-11' }).totali.stimato, 0, 'compenso coperto: niente più da stimare');
+  });
+}
+
+section('Pianificatore: spese e report');
+{
+  test('scheda spese: totali del mese, ripartizione per categoria, mese precedente', () => {
+    const s = E.ok('planSpese', {});
+    near(s.totali.totale, 530); near(s.totali.reali, 530); near(s.totali.pianificate, 0); near(s.totali.precedente, 0); assert.strictEqual(s.totali.n, 2);
+    assert.deepStrictEqual(s.categorie.map((c) => [c.nome, c.totale, c.perc]), [['affitto', 450, 84.9], ['energia', 80, 15.1]]);
+    const n = E.ok('planSpese', { mese: '2026-11' });
+    near(n.totali.totale, 90); near(n.totali.pianificate, 90); near(n.totali.reali, 0); near(n.totali.precedente, 530);
+    assert.strictEqual(n.voci[0].categoria, 'energia', '«Energia» salvata con la grafia dei costi');
+    assert.ok(s.categorie_disponibili.includes('energia') && s.categorie_disponibili.includes('affitto'));
+  });
+  const R = E.ok('planReport', {});
+  const m = (k) => R.serie.find((r) => r.k === k);
+  test('report: serie mensile dell\'anno con parte reale e stimata/pianificata', () => {
+    assert.strictEqual(R.da, '2026-01'); assert.strictEqual(R.a, '2026-12'); assert.strictEqual(R.serie.length, 12);
+    near(m('2026-10').introiti_reali, 20); near(m('2026-10').introiti_previsti, 150); near(m('2026-10').spese_reali, 530); near(m('2026-10').spese_previste, 0);
+    near(m('2026-11').introiti_reali, 0); near(m('2026-11').introiti_previsti, 430); near(m('2026-11').spese_previste, 90); near(m('2026-11').spese_reali, 0);
+    assert.deepStrictEqual([m('2026-10').corrente, m('2026-10').futuro, m('2026-11').futuro, m('2026-09').futuro], [true, false, true, false]);
+    near(m('2026-01').introiti, 0); near(m('2026-01').spese, 0);
+  });
+  test('report: saldi mensili e saldo progressivo', () => {
+    near(m('2026-10').saldo, -360); near(m('2026-10').progressivo, -360);
+    near(m('2026-11').saldo, 340); near(m('2026-11').progressivo, -20);
+    near(m('2026-12').saldo, 300); near(m('2026-12').progressivo, 280);
+    near(m('2026-05').progressivo, 0, 'prima dei movimenti il progressivo è zero');
+  });
+  test('report: totali, risparmio, media, mese migliore/peggiore (i mesi vuoti non contano)', () => {
+    const t = R.totali;
+    near(t.introiti, 900); near(t.spese, 620); near(t.saldo, 280); near(t.introiti_previsti, 880); near(t.spese_previste, 90);
+    near(t.risparmio_pct, 31.1); near(t.media_spese, 51.67);
+    assert.deepStrictEqual([t.mese_migliore.k, t.mese_peggiore.k], ['2026-11', '2026-10']);
+    near(R.stima_mese_successivo.importo, 130); assert.strictEqual(R.stima_mese_successivo.mese, '2026-11'); near(R.arretrati, 100);
+    assert.strictEqual(R.ritardo_mesi, 1);
+  });
+  test('report: intervalli personalizzati e validazione', () => {
+    const p = E.ok('planReport', { da: '2026-09', a: '2026-11' });
+    assert.strictEqual(p.serie.length, 3); near(p.serie[0].progressivo, 0); near(p.serie[2].progressivo, -20, 'il progressivo riparte dal primo mese mostrato');
+    assert.strictEqual(E.ok('planReport', { da: 'xx', a: 'yy' }).serie.length, 12, 'valori non validi → anno corrente');
+    assert.strictEqual(lastErr(E, 'planReport', { da: '2026-12', a: '2026-01' }).code, 'VALIDAZIONE');
+    assert.strictEqual(lastErr(E, 'planReport', { da: '2020-01', a: '2026-12' }).code, 'VALIDAZIONE', 'oltre 36 mesi');
+    assert.strictEqual(E.ok('planReport', { da: '2025-01', a: '2025-12' }).serie.length, 12);
+    near(E.ok('planReport', { da: '2025-12', a: '2025-12' }).totali.spese, 70);
+  });
+  test('report: spese per categoria nei quattro periodi (mese corrente, precedente, anno corrente, anno precedente)', () => {
+    const c = R.categorie.spese;
+    assert.deepStrictEqual(c.periodi, { mese_corrente: '2026-10', mese_precedente: '2026-09', anno_corrente: '2026', anno_precedente: '2025' });
+    const r = (n) => c.righe.find((x) => x.nome === n);
+    assert.deepStrictEqual([r('affitto').mese_corrente, r('affitto').mese_precedente, r('affitto').anno_corrente, r('affitto').anno_precedente], [450, 0, 450, 0]);
+    assert.deepStrictEqual([r('energia').mese_corrente, r('energia').mese_precedente, r('energia').anno_corrente, r('energia').anno_precedente], [80, 0, 170, 70]);
+    assert.deepStrictEqual(c.totali, { mese_corrente: 530, mese_precedente: 0, anno_corrente: 620, anno_precedente: 70 });
+    assert.strictEqual(c.righe[0].nome, 'affitto', 'ordinate per importo dell\'anno corrente');
+  });
+  test('report: introiti per categoria, coerenti con i totali dell\'anno; «solo fino a oggi» esclude voci future e stime', () => {
+    const ci = R.categorie.introiti, r = (n) => ci.righe.find((x) => x.nome === n);
+    near(r('consulenza').mese_corrente, 150); near(r('ripetizioni').mese_corrente, 20);
+    near(r('consulenza').anno_corrente, 250); near(r('ripetizioni').anno_corrente, 50); near(r('proventi piscina').anno_corrente, 600);
+    near(ci.totali.anno_corrente, R.totali.introiti); near(R.categorie.spese.totali.anno_corrente, R.totali.spese);
+    const so = E.ok('planReport', { solo_oggi: true });
+    assert.strictEqual(so.categorie.solo_oggi, true);
+    assert.deepStrictEqual(so.categorie.introiti.righe.map((x) => [x.nome, x.anno_corrente]), [['ripetizioni', 20]]);
+    assert.strictEqual(so.categorie.spese.righe.find((x) => x.nome === 'energia').anno_corrente, 80, 'senza i 90 del 1° novembre');
+    near(so.categorie.spese.totali.mese_corrente, 530);
+  });
+  test('report su database vuoto: tutti zeri, nessun errore', () => {
+    const v = fresh(), r = v.ok('planReport', {});
+    near(r.totali.saldo, 0); assert.strictEqual(r.totali.risparmio_pct, null); assert.strictEqual(r.totali.mese_migliore, null);
+    assert.deepStrictEqual(r.categorie.spese.righe, []); near(v.ok('planIntroiti', {}).totali.totale, 0); near(v.ok('planSpese', {}).totali.totale, 0);
+  });
+}
+
+section('Pianificatore: importazione CSV delle spese');
+{
+  const I = fresh();
+  const csvA = 'data;descrizione;importo;categoria\n' +
+    '15/10/2026;Assicurazione auto;-120,50;assicurazioni\n' + '16/10/2026;Caffè;1,20;\n' + '16/10/2026;Caffè;1,20;\n' +
+    '31/02/2026;Impossibile;10;\n' + '17/10/2026;Senza importo;;\n' + '18/10/2026;Categoria con virgola;5;"a,b"\n';
+  test('anteprima: conta nuove ed errori, annuncia le categorie nuove e non scrive nulla', () => {
+    const p = I.ok('planImportPreview', { csv: csvA, filename: 'banca.csv' });
+    assert.deepStrictEqual([p.conteggi.righe, p.conteggi.nuove, p.conteggi.duplicate, p.conteggi.errori], [6, 3, 0, 3]);
+    assert.deepStrictEqual(p.nuove_categorie, ['assicurazioni']); near(p.totale_nuove, 122.9);
+    assert.strictEqual(p.esito, 'anteprima'); assert.strictEqual(p.intestazioni.riconosciute.length, 4);
+    assert.ok(p.righe.some((r) => r.stato === 'errore' && /importo/.test(r.messaggio)) && p.righe.some((r) => r.stato === 'errore' && /virgole/.test(r.messaggio)));
+    assert.strictEqual(planRows(I, 'PianoSpese').length, 0); assert.strictEqual(planRows(I, 'ImportLog').length, 0);
+    assert.strictEqual(I.ok('bootstrap').settings.piano_categorie_spese, '');
+  });
+  test('conferma: inserisce le valide (segno meno ignorato), crea la categoria, registra l\'importazione', () => {
+    const r = I.ok('planImportCommit', { csv: csvA, filename: 'banca.csv' });
+    assert.strictEqual(r.esito, 'completata'); assert.strictEqual(r.inserite, 3); assert.ok(/1 categoria creata/.test(r.messaggio), r.messaggio);
+    const rows = planRows(I, 'PianoSpese');
+    const ass = rows.find((x) => x.descrizione === 'Assicurazione auto');
+    near(ass.importo, 120.5); assert.strictEqual(ass.origine, 'importazione'); assert.strictEqual(ass.data, '2026-10-15'); assert.strictEqual(ass.categoria, 'assicurazioni');
+    assert.ok(I.ok('planSpese', {}).categorie_disponibili.includes('assicurazioni'));
+    const log = planRows(I, 'ImportLog'); assert.strictEqual(log.length, 1); assert.strictEqual(log[0].tabella, 'PianoSpese'); assert.strictEqual(log[0].inserite, 3);
+  });
+  test('reimport dello stesso file: tutto duplicato; due spese davvero uguali nello stesso giorno non si perdono', () => {
+    const r = I.ok('planImportCommit', { csv: csvA });
+    assert.strictEqual(r.inserite, 0); assert.strictEqual(r.conteggi.duplicate, 3); assert.strictEqual(r.esito, 'nessuna riga inserita');
+    assert.strictEqual(planRows(I, 'PianoSpese').filter((x) => x.descrizione === 'Caffè').length, 2, 'i due caffè identici sono stati importati entrambi');
+    const tre = 'data;descrizione;importo\n16/10/2026;Caffè;1,20\n16/10/2026;Caffè;1,20\n16/10/2026;Caffè;1,20\n';
+    const p = I.ok('planImportCommit', { csv: tre });
+    assert.deepStrictEqual([p.conteggi.nuove, p.conteggi.duplicate], [1, 2], 'nel database ce n\'erano già 2');
+    assert.strictEqual(planRows(I, 'PianoSpese').filter((x) => x.descrizione === 'Caffè').length, 3);
+  });
+  test('modalità «solo se tutto valido»: con errori non scrive nulla', () => {
+    const n = planRows(I, 'PianoSpese').length;
+    const r = I.ok('planImportCommit', { csv: 'data;descrizione;importo\n20/10/2026;Valida;5\n31/02/2026;Rotta;5\n', strict: true });
+    assert.strictEqual(r.esito, 'annullata'); assert.strictEqual(planRows(I, 'PianoSpese').length, n);
+  });
+  test('intestazioni alternative (causale, data operazione, uscite), ID esplicito per evitare duplicati', () => {
+    const r = I.ok('planImportCommit', { csv: 'Causale;Data operazione;Uscite;id\nBolletta luce;20/10/2026;55,00;PSP-TESTID01\n' });
+    assert.strictEqual(r.inserite, 1);
+    assert.strictEqual(I.ok('get', { table: 'PianoSpese', id: 'PSP-TESTID01' }).record.descrizione, 'Bolletta luce');
+    const again = I.ok('planImportCommit', { csv: 'descrizione;data;importo;id\nAltro;21/10/2026;9;PSP-TESTID01\n' });
+    assert.strictEqual(again.inserite, 0); assert.ok(again.righe[0].messaggio.includes('ID già presente'));
+  });
+  test('file non valido: intestazioni mancanti, vuoto, troppe righe', () => {
+    assert.strictEqual(lastErr(I, 'planImportPreview', { csv: 'data;descrizione\n15/10/2026;x\n' }).code, 'INTESTAZIONI');
+    assert.strictEqual(lastErr(I, 'planImportPreview', { csv: '' }).code, 'FILE');
+    const big = 'data;descrizione;importo\n' + Array.from({ length: 2001 }, (_, i) => '01/10/2026;Riga ' + i + ';1').join('\n');
+    assert.strictEqual(lastErr(I, 'planImportPreview', { csv: big }).code, 'FILE');
+  });
+  test('template scaricabile, vuoto o con riga di esempio; colonne documentate', () => {
+    const v = I.ok('planImportTemplate', { esempio: false }), x = I.ok('planImportTemplate', { esempio: true });
+    assert.ok(v.csv.startsWith('﻿data;descrizione;importo;categoria;note;id')); assert.ok(x.csv.length > v.csv.length && x.csv.includes('Affitto studio'));
+    const sp = I.ok('planImportSpecs'); assert.deepStrictEqual(sp.cols.filter((c) => c.req).map((c) => c.n), ['data', 'descrizione', 'importo']);
+  });
+  test('selezione multipla: modifica in blocco della categoria (tutto o niente) ed eliminazione', () => {
+    const ids = planRows(I, 'PianoSpese').filter((x) => x.descrizione === 'Caffè').map((x) => x.id);
+    const r = I.ok('bulkUpdate', { table: 'PianoSpese', ids, changes: { categoria: 'colazioni' } });
+    assert.strictEqual(r.aggiornati, 3); assert.ok(planRows(I, 'PianoSpese').filter((x) => x.descrizione === 'Caffè').every((x) => x.categoria === 'colazioni'));
+    assert.ok(I.ok('planSpese', {}).categorie_disponibili.includes('colazioni'), 'categoria nuova creata anche dalla modifica in blocco');
+    assert.strictEqual(lastErr(I, 'bulkUpdate', { table: 'PianoSpese', ids, changes: { importo: 5 } }).code, 'VALIDAZIONE', 'solo campi in lista bianca');
+    const before = JSON.stringify(planRows(I, 'PianoSpese'));
+    assert.strictEqual(lastErr(I, 'bulkUpdate', { table: 'PianoSpese', ids, changes: { data: '31/02/2026' } }).code, 'VALIDAZIONE');
+    assert.strictEqual(JSON.stringify(planRows(I, 'PianoSpese')), before, 'nulla modificato');
+    const d = I.ok('bulkRemove', { table: 'PianoSpese', ids }); assert.strictEqual(d.eliminati, 3); assert.strictEqual(d.bloccati.length, 0);
+    const vi = I.ok('planSave', { table: 'PianoIntroiti', record: { data: '2026-10-10', importo: 5, descrizione: 'x', categoria: 'consulenza' } }).record;
+    assert.strictEqual(I.ok('bulkUpdate', { table: 'PianoIntroiti', ids: [vi.id], changes: { categoria: 'proventi piscina', note: 'ok' } }).aggiornati, 1);
+  });
+}
+
+section('Pianificatore: backup e non interferenza con il resto dell\'app');
+{
+  test('backup JSON e ripristino includono le voci del pianificatore; il report si ripresenta identico', () => {
+    const b = E.ok('exportJson'), parsed = JSON.parse(b.text);
+    assert.strictEqual(parsed.conteggi.PianoIntroiti, 3); assert.strictEqual(parsed.conteggi.PianoSpese, 4);
+    const f = fresh();
+    const p = f.ok('jsonPreview', { text: b.text }); assert.strictEqual(p.n_errori, 0); assert.strictEqual(p.nuovi.PianoSpese, 4);
+    const r = f.ok('jsonCommit', { text: b.text }); assert.strictEqual(r.esito, 'completata');
+    assert.deepStrictEqual(f.ok('planReport', {}), E.ok('planReport', {}));
+    assert.deepStrictEqual(f.ok('planIntroiti', { mese: '2026-11' }), E.ok('planIntroiti', { mese: '2026-11' }));
+    assert.strictEqual(f.ok('jsonCommit', { text: b.text }).inserite, 0, 'secondo ripristino: nulla di nuovo');
+  });
+  test('un backup vecchio (senza le tabelle del pianificatore) si ripristina senza errori', () => {
+    const old = JSON.parse(E.ok('exportJson').text); delete old.tabelle.PianoIntroiti; delete old.tabelle.PianoSpese; delete old.conteggi.PianoIntroiti; delete old.conteggi.PianoSpese;
+    const f = fresh(); assert.strictEqual(f.ok('jsonCommit', { text: JSON.stringify(old) }).esito, 'completata');
+  });
+  test('NON INTERFERENZA: report, dashboard, costi, compensi e attività identici prima e dopo l\'uso del pianificatore', () => {
+    const n = fresh(); const c = mk.sog(n, 'Cliente'); const s = mk.srv(n, 'Consulenza', 'oraria', 50, { categoria: 'consulenza' });
+    const a = saveAtt(n, { data: '2026-10-05', durata_min: 60, cliente_id: c.id, servizio_id: s.id });
+    n.ok('save', { table: 'Spese', record: { data: '2026-10-06', descrizione: 'Pedaggio', categoria: 'pedaggio', costo_effettivo: 12.4, attivita_id: a.id } });
+    const snap = () => JSON.stringify([n.ok('report', { filters: { periodo: 'tutto' } }), n.ok('dashboard', { filters: { periodo: 'tutto' } }), n.ok('list', { table: 'Spese', filters: {} }),
+      n.ok('list', { table: 'Compensi', filters: {} }), n.ok('list', { table: 'Attivita', filters: {} }), ['Compensi', 'Pagamenti', 'Documenti', 'Anticipi', 'Spese', 'Attivita', 'Soggetti', 'Servizi'].map((t) => planRows(n, t))]);
+    const before = snap();
+    n.ok('planIntroiti', {}); n.ok('planSpese', {}); n.ok('planReport', {}); // sola lettura
+    assert.strictEqual(snap(), before, 'le letture del pianificatore non modificano nulla');
+    n.ok('planSave', { table: 'PianoSpese', record: { data: '2026-10-07', importo: 999, descrizione: 'Affitto', categoria: 'pedaggio' } });
+    n.ok('planSave', { table: 'PianoIntroiti', record: { data: '2026-10-08', importo: 888, descrizione: 'Piscina', categoria: 'consulenza' }, ripeti: 3 });
+    n.ok('planImportCommit', { csv: 'data;descrizione;importo;categoria\n01/10/2026;Importata;77;pedaggio\n' });
+    assert.strictEqual(snap(), before, 'scrivere nel pianificatore non cambia report, dashboard, costi, compensi né attività');
+    assert.strictEqual(planRows(n, 'Spese').length, 1); assert.strictEqual(planRows(n, 'PianoSpese').length, 2);
+  });
+  test('le categorie del pianificatore non alterano gli elenchi di Impostazioni (servizi e costi)', () => {
+    const st = E.ok('bootstrap').settings, def = fresh().ok('bootstrap').settings;
+    assert.strictEqual(st.categorie_servizio, def.categorie_servizio); assert.strictEqual(st.categorie_spesa, def.categorie_spesa);
+  });
+}
+
+// ------------------------------------------------------------------------------------
 section('Sicurezza e struttura del codice');
 {
   test('nessun segreto/token nel codice e nessun endpoint anonimo (doGet con controllo accessi)', () => {

@@ -12,7 +12,9 @@ var BULK_ALLOWED = {
   Servizi: ['categoria', 'descrizione', 'modalita_prezzo', 'tariffa', 'durata_giornata_min', 'arrotondamento_min', 'trattamento_fiscale', 'accantonamento_pct', 'ritenuta_pct', 'attivo'],
   Opportunita: ['stato', 'servizio_id', 'cliente_id', 'data_chiusura', 'note'],
   Compensi: ['stato_compenso', 'committente_id', 'trattamento_fiscale', 'accantonamento_pct', 'ritenuta_pct', 'data_maturazione', 'note'],
-  Spese: ['data', 'categoria', 'committente_id', 'stato_riconoscimento', 'e_trasferta', 'importo_riconosciuto', 'opportunita_id', 'note']
+  Spese: ['data', 'categoria', 'committente_id', 'stato_riconoscimento', 'e_trasferta', 'importo_riconosciuto', 'opportunita_id', 'note'],
+  PianoIntroiti: ['data', 'categoria', 'note'],
+  PianoSpese: ['data', 'categoria', 'note']
 };
 
 function bulkLabel_(table, r) {
@@ -38,6 +40,8 @@ function saveByTable_(table, rec, dry) {
     case 'Opportunita': return saveOpportunita_(rec, dry);
     case 'Compensi': return saveCompenso_(rec, dry);
     case 'Spese': return saveSpesa_(rec, dry);
+    case 'PianoIntroiti': return savePianoIntroito_(rec, dry);
+    case 'PianoSpese': return savePianoSpesa_(rec, dry);
     default: throw new AppError('TABELLA', 'Modifica in blocco non disponibile per ' + table);
   }
 }

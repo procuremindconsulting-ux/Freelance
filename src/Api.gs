@@ -82,7 +82,20 @@ var HANDLERS = {
   backupToDrive: function () { return backupToDrive_(); },
   exportCsvDrive: function (p) { return exportCsvToDrive_(p.table); },
   jsonPreview: function (p) { return importJson_(p.text, p.filename, false); },
-  jsonCommit: W_(function (p) { return importJson_(p.text, p.filename, true); })
+  jsonCommit: W_(function (p) { return importJson_(p.text, p.filename, true); }),
+  // Pianificatore (Plan.gs)
+  planIntroiti: function (p) { return planIntroiti_(p); },
+  planSpese: function (p) { return planSpese_(p); },
+  planReport: function (p) { return planReport_(p); },
+  planSave: W_(function (p) { return planSave_(p); }),
+  planSettings: W_(function (p) { return planSaveSettings_(p); }),
+  planCategorie: function () { return planCategorie_(); },
+  planCategoriaAdd: W_(function (p) { return planAddCategoria_(p.tipo, p.nome); }),
+  planCategoriaRemove: W_(function (p) { return planRemoveCategoria_(p.tipo, p.nome); }),
+  planImportSpecs: function () { return planImportSpecs_(); },
+  planImportTemplate: function (p) { return planImportTemplate_(!!p.esempio); },
+  planImportPreview: function (p) { return planImportSpese_(p.csv, p.filename, false, false); },
+  planImportCommit: W_(function (p) { return planImportSpese_(p.csv, p.filename, true, !!p.strict); })
 };
 
 function bootstrap_() {

@@ -17,12 +17,14 @@ src/                    ← tutto il codice da caricare su Apps Script
   Schema.gs               definizione dichiarativa di fogli/colonne/validazioni + impostazioni predefinite
   Db.gs                   lettura/scrittura Sheets per intestazione, ID, cache, LockService
   Logic.gs                regole di business: attività, snapshot tariffe, compensi, documenti, pagamenti, spese
+  Bulk.gs                 selezione multipla: modifica in blocco, eliminazione, fatture e incassi su più elementi
+  Plan.gs                 Pianificatore: introiti e spese, stima degli incassi dai compensi, report mensili, import CSV delle spese
   Timer.gs                cronometro e countdown persistenti
   Setup.gs                inizializzazione idempotente del database (+ foglio "Riepilogo" con formule)
   ImportExport.gs         import CSV (anteprima→conferma), export CSV, backup/ripristino JSON
   Api.gs                  doGet, controllo accessi, dispatcher api(), dashboard e report
-  Index.html, Styles.html, App.html, ViewsA/B/C.html, Boot.html   interfaccia
-test/run.js             106 test automatici della logica server (Node)
+  Index.html, Styles.html, App.html, ViewsA/B/C.html, Bulk.html, PlanViews.html, Boot.html   interfaccia
+test/run.js             143 test automatici della logica server (Node)
 dev/                    simulatore di Apps Script + server locale + prova UI in Chromium
 docs/screens/           schermate dal simulatore locale
 TESTS.md                checklist di collaudo (cosa è verificato e cosa va provato su Google)
@@ -46,8 +48,8 @@ Vai su <https://script.google.com> → **Nuovo progetto** → rinominalo «Freel
 **A. Copia e incolla (nessuno strumento da installare)**
 1. Nell'editor, **Impostazioni progetto** (⚙) → spunta **«Mostra il file manifest "appsscript.json" nell'editor»**.
 2. Sostituisci il contenuto di `appsscript.json` con quello di `src/appsscript.json`.
-3. Per ogni file `.gs` di `src/` crea un file **Script** con lo stesso nome (senza estensione: `Core`, `Schema`, `Db`, `Logic`, `Timer`, `Setup`, `ImportExport`, `Api`) e incolla il contenuto. Elimina il `Codice.gs` vuoto.
-4. Per ogni `.html` di `src/` crea un file **HTML** con lo stesso nome (`Index`, `Styles`, `App`, `ViewsA`, `ViewsB`, `ViewsC`, `Boot`) e incolla il contenuto.
+3. Per ogni file `.gs` di `src/` crea un file **Script** con lo stesso nome (senza estensione: `Core`, `Schema`, `Db`, `Logic`, `Bulk`, `Plan`, `Timer`, `Setup`, `ImportExport`, `Api`) e incolla il contenuto. Elimina il `Codice.gs` vuoto.
+4. Per ogni `.html` di `src/` crea un file **HTML** con lo stesso nome (`Index`, `Styles`, `App`, `ViewsA`, `ViewsB`, `ViewsC`, `Bulk`, `PlanViews`, `Boot`) e incolla il contenuto.
 
 **B. Con clasp (consigliato se lo conosci)**
 ```bash
@@ -63,13 +65,15 @@ clasp push
 2. Alla richiesta di autorizzazione: *Verifica autorizzazioni* → scegli il tuo account → *Avanzate* → *Vai a Freelance Tracker (non sicuro)* → **Consenti**.
    (L'avviso compare perché lo script è tuo e non è stato verificato da Google: è normale per uso personale.)
 3. Al termine, nel registro di esecuzione trovi il link al foglio. La funzione:
-   - crea i fogli `Impostazioni`, `Soggetti`, `Servizi`, `Opportunita`, `Attivita`, `Compensi`, `Documenti`, `Pagamenti`, `Anticipi`, `Spese`, `Timer`, `ImportLog` e il foglio `Riepilogo` (formule);
+   - crea i fogli `Impostazioni`, `Soggetti`, `Servizi`, `Opportunita`, `Attivita`, `Compensi`, `Documenti`, `Pagamenti`, `Anticipi`, `Spese`, `PianoIntroiti`, `PianoSpese`, `Timer`, `ImportLog` e il foglio `Riepilogo` (formule);
    - scrive intestazioni, formati, convalide e le impostazioni predefinite;
    - rimuove il foglio vuoto `Foglio1` **solo se è davvero vuoto**;
    - è **idempotente**: rilanciandola non duplica fogli né righe e non tocca i dati (aggiunge solo ciò che manca, comprese eventuali colonne nuove di versioni future).
 
    Lo stesso comando è disponibile nell'app: **Importazione ed esportazione → Inizializza / verifica database** (e appare da solo, come schermata iniziale, se il database non è pronto).
 4. Il database resta **vuoto**: nessun dato di esempio, nessuna tariffa inventata.
+
+**Aggiornare un'installazione già in uso (versione con il Pianificatore).** Carica i file nuovi/modificati e pubblica una **nuova versione** (Passo 4). Alla prima apertura l'app si accorge che mancano i fogli `PianoIntroiti` e `PianoSpese` e li aggiunge da sola (stessa operazione sicura e idempotente di «Inizializza / verifica database»): i dati esistenti non vengono toccati. Oppure lancia `inizializzaDatabase` dall'editor.
 
 ### Passo 4 — Pubblica la web app
 **Distribuisci → Nuova distribuzione → ⚙ Tipo: App web**
@@ -93,7 +97,7 @@ Per un controllo in più, in **Impostazioni progetto → Proprietà dello script
 
 ## 3. Uso quotidiano
 
-Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi · Altro), menu laterale con tutte le 11 sezioni su PC.
+Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi · Altro), menu laterale con tutte le 12 sezioni su PC (su telefono il **Pianificatore** è sotto «Altro»).
 
 | Sezione | A cosa serve |
 |---|---|
@@ -110,6 +114,7 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Report compensi** | Da Compensi: «Report» (tutti i filtrati) o selezione + «Report». Raggruppa per codice servizio e tariffa: giornate, ore, tariffa singola, totale; scarica CSV. |
 | **Colori** | 10 colori predefiniti legati alla categoria dell'attività, modificabili in Impostazioni. |
 | **Barre di avanzamento** | Compensi, attività e opportunità mostrano il percorso a blocchi. Invio in una maschera = Salva. |
+| **Pianificatore** | Sezione a parte con tre schede: **Introiti** (stima degli incassi dai compensi + voci a mano), **Spese** (a mano o da CSV) e **Report** (grafici mensili, saldi, categorie). Vedi «Pianificatore» più sotto. |
 | **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
 | **Importazione ed esportazione** | Inizializzazione, import CSV, export CSV, backup/ripristino JSON, registro importazioni. |
 | **Selezione multipla** | In ogni elenco (attività, clienti, servizi, opportunità, compensi, spese) «☑ Seleziona» permette di scegliere più elementi e: **modificare in blocco** con la stessa maschera di inserimento (ogni campo ha «Modifica», che si spunta da solo quando lo tocchi), **eliminare**, e per attività/compensi **emettere fattura** o **registrare incasso** su tutti. La modifica in blocco valida tutto prima: se un elemento non è valido non cambia nulla. |
@@ -133,6 +138,26 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 ### Timer
 Lo stato è scritto nel foglio `Timer` come istanti ISO + millisecondi accumulati: il tempo si ricostruisce sempre dagli istanti salvati, quindi regge a sospensione del telefono, chiusura e riapertura della pagina. Un solo timer attivo alla volta (un secondo «Avvia» riprende quello esistente) e ogni timer si può registrare **una sola volta** come attività. Se chiudi dopo lo stop senza salvare, l'app ti propone di registrarlo alla riapertura (entro 7 giorni).
 **Suoni/vibrazione/notifiche del countdown** funzionano solo a pagina aperta e dipendono da dispositivo e permessi del browser: non sono garantiti in background.
+
+### Pianificatore (introiti, spese, report)
+Sezione **separata** dal resto: usa due fogli propri (`PianoIntroiti`, `PianoSpese`) e dai compensi, pagamenti e anticipi **legge soltanto**. Non modifica Dashboard, Report, Compensi né «Costi (spese)»: le spese del Pianificatore sono un'altra cosa (la prova automatica «non interferenza» lo verifica).
+
+- **Introiti.** Scegli il mese con ‹ ›. In cima: gli **incassi stimati del mese successivo**.
+  - *Regola della stima:* il **residuo** di ogni compenso non ancora incassato (maturato o previsto) viene stimato nel mese di maturazione **+ N mesi**. N si sceglie nella scheda («Incasso stimato», predefinito **1 mese**, da 0 a 12) e sotto trovi lo **storico**: i giorni medi che i tuoi compensi hanno impiegato a essere incassati, per aiutarti a sceglierlo.
+  - Un compenso il cui mese stimato è già passato (**in ritardo**) viene stimato nel mese corrente, con un avviso. Gli importi sono **al lordo**: la ritenuta d'acconto, dove prevista, è indicata a parte.
+  - Le **voci a mano** (data, importo, categoria, descrizione, note) servono per gli introiti che non passano dai compensi: non inserire i compensi a mano, sono già nella stima. «Ripeti ogni mese» crea la stessa voce per 2–36 mesi di seguito (stesso giorno; il 31 diventa il 28/29/30 nei mesi corti), poi puoi correggerle una per una.
+  - **Categorie:** quelle dei compensi (cioè dei servizi) più quelle create qui; scrivendo un nome nuovo nel campo categoria compare «➕ Crea categoria». È già presente **«proventi piscina»**. «🏷 Categorie» (nella scheda Spese) elenca quelle create e permette di rimuovere quelle inutilizzate.
+- **Spese.** Inserimento a mano, oppure **importazione CSV**: scarica il template, compilalo e caricalo. Colonne: `data`, `descrizione`, `importo` (obbligatorie), `categoria`, `note`, `id`. Anteprima prima di confermare; si **aggiungono solo nuove spese**, nessuna esistente viene modificata.
+  - Il file deve iniziare con la riga delle intestazioni; accetta UTF‑8 o Windows‑1252 (Excel/banche in italiano), separatore `;` `,` o tabulazione, importi `12,5` / `1.234,56`; un eventuale segno meno è ignorato (quindi importa solo le uscite). Intestazioni alternative riconosciute: `causale`, `data_operazione`, `uscite`, `addebiti`.
+  - **Duplicati:** stessa data + descrizione + importo. Il confronto è «a conteggio»: se nel database ci sono già 2 righe uguali, le prime 2 uguali del file sono duplicati e la terza è nuova. Così reimportare lo stesso file non crea doppioni e due spese davvero uguali nello stesso giorno non si perdono.
+  - Le categorie non esistenti vengono create **dopo** l'anteprima, che le elenca. Categorie di spesa = quelle di «Costi» (Impostazioni) + quelle create qui.
+  - Con «☑ Seleziona» puoi cambiare categoria/data/note o eliminare molte voci insieme (utile dopo un'importazione).
+- **Report.** Periodo: anno corrente, precedente, ultimi o prossimi 12 mesi.
+  - **Introiti e spese per mese** (barre piene = già avvenuto; chiare tratteggiate = stimato/pianificato) e, **a parte**, il **saldo mensile** (grafico + tabella con saldo progressivo, che parte da zero nel primo mese mostrato: non è il saldo del conto).
+  - Indicatori: introiti, spese, saldo e quota risparmiata, spesa media mensile, mese migliore e peggiore, stima del mese successivo.
+  - **Spese per categoria** (o **introiti**) nei quattro periodi: **mese corrente, mese precedente, anno corrente, anno precedente**, con la variazione % mese su mese. Di default conta tutto ciò che ha data nel periodo (comprese voci pianificate e stime); «Solo fino a oggi» le esclude.
+  - *Come si calcolano gli introiti:* pagamenti registrati (per data di incasso) + anticipi non ancora assegnati (alla data dell'anticipo: assegnandoli il mese non cambia) + voci a mano + la stima dei compensi. *Spese* = le voci della scheda Spese. *Saldo* = introiti − spese.
+- Sono stime gestionali per pianificare, non contabilità né previsione fiscale.
 
 ---
 
@@ -171,6 +196,8 @@ Ogni foglio ha una riga di intestazione stabile e ID generati dal sistema (`SOG-
 | `Pagamenti` | incassi parziali/multipli con metodo e pagatore effettivo |
 | `Spese` | data, descrizione, categoria, importo sostenuto, collegamenti |
 | `Anticipi` | committente, cliente, data, importo, metodo, fattura, note |
+| `PianoIntroiti` | Pianificatore: voci di introito inserite a mano (data, descrizione, categoria, importo, note) |
+| `PianoSpese` | Pianificatore: spese inserite a mano o importate da CSV (origine «manuale» / «importazione») |
 | `Timer` | stato persistente dei timer |
 | `ImportLog` | registro delle importazioni |
 | `Riepilogo` | formule di controllo (database vuoto → zeri, nessun errore) |
@@ -194,7 +221,7 @@ Per aggiungere un campo in futuro: aggiungi la colonna in `Schema.gs`, ricarica 
 ## 7. Sviluppo e collaudo locale
 
 ```bash
-npm test                 # 106 test della logica server sul simulatore in memoria
+npm test                 # 143 test della logica server sul simulatore in memoria
 npm run test:ui          # prova dell'interfaccia in Chromium (mobile + desktop)  [richiede Playwright globale]
 npm run dev              # http://localhost:8787 con dati di esempio (solo simulatore)
 ```
@@ -205,3 +232,4 @@ Il simulatore (`dev/gas-sim.js`) riproduce SpreadsheetApp/LockService/Utilities 
 - Lettura per richiesta dell'intero foglio: pensato per uso personale (migliaia di righe, non centinaia di migliaia). Le liste mostrano al massimo 600 righe (filtra per periodo).
 - L'importazione non aggiorna record esistenti (solo inserimento, per sicurezza).
 - Import/ripristino fino a 2000 righe per volta (limite di tempo di Apps Script).
+- Pianificatore: la stima degli incassi è volutamente semplice (mese di maturazione + N mesi uguale per tutti): non conosce le scadenze di pagamento di ogni cliente né calcola la ritenuta. Il saldo progressivo non parte dal saldo reale del conto. Le spese del Pianificatore non includono quelle della sezione «Costi».
