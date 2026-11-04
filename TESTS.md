@@ -4,7 +4,7 @@
 
 Legenda: ✅ verificato col simulatore · 🔶 da verificare su Google · ➖ non applicabile
 
-## Verifiche automatiche (`npm test` → 143 ok · `npm run test:ui` → 41 ok)
+## Verifiche automatiche (`npm test` → 143 ok · `npm run test:ui` → 44 ok)
 
 | # | Punto richiesto (sez. 17 del prompt) | Stato | Dove |
 |---|---|---|---|
@@ -67,5 +67,11 @@ Esegui in ordine, sul **telefono Android (Chrome)** e una volta da **PC**:
 17. [ ] **Import CSV reale:** prova un estratto della tua banca (solo uscite, o con colonna «uscite»): intestazioni riconosciute, accenti corretti (UTF‑8 e Windows‑1252), anteprima coerente. Conferma e riconferma lo stesso file: la seconda volta 0 nuove. *(I formati reali delle banche variano: se il file ha righe di testo prima delle intestazioni va ripulito.)*
 18. [ ] **Report su telefono:** i due grafici e le tabelle restano leggibili, senza scroll orizzontale della pagina (le tabelle possono scorrere al loro interno).
 19. [ ] **Prestazioni:** con qualche centinaio di compensi e di spese, le tre schede si aprono in un tempo accettabile (ogni apertura rilegge i fogli come il resto dell'app).
+
+### Compensi, pannelli e Luoghi (modifiche del 4 novembre)
+
+20. [ ] **Compensi → «Da incassare»:** con un cliente che ha compensi già incassati e uno da incassare, il tasto mostra lo stesso numero di compensi dell'importo (un secondo tocco toglie il filtro). *(✅ verificato nel simulatore: `compensi: «Da incassare»…`)*
+21. [ ] **Pannelli:** apri «Come funziona» in Servizi, chiudi e riapri l'app: resta aperto; Report e Pianificatore → Report partono tutti chiusi. *(✅ simulatore · 🔶 su Google: la memoria usa `localStorage` dell'iframe di Apps Script; se il browser lo blocca, lo stato vale solo finché la pagina resta aperta.)*
+22. [ ] **Luoghi → Google Maps:** «📍 Apri in Maps» apre Google Maps sull'indirizzo; «Scarica per Google My Maps» scarica il CSV e l'importazione in My Maps posiziona i pin (colonna Indirizzo) con il nome come titolo. *(🔶 solo su Google: il simulatore verifica link e file, non l'importazione.)*
 
 Se un punto fallisce, annota messaggio e passaggi: il codice è modulare e i test locali permettono di riprodurre quasi ogni problema di logica.

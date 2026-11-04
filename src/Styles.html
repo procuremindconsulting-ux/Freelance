@@ -271,4 +271,19 @@ table.t tfoot td { border-top: 2px solid var(--line); border-bottom: 0; }
 .pchip button:disabled { opacity: .35; cursor: not-allowed; }
 .padd { display: flex; gap: 8px; margin-bottom: 14px; }
 .padd input { flex: 1; min-width: 0; min-height: 44px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+
+/* pannelli comprimibili (si ricordano aperti/chiusi) */
+details.panel > summary { display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; list-style: none; border-radius: 8px; }
+details.panel > summary::-webkit-details-marker { display: none; }
+details.panel > summary::before { content: "▸"; flex: none; width: 1em; color: var(--muted); transition: transform .15s; }
+details.panel[open] > summary::before { transform: rotate(90deg); }
+details.panel > summary h3, details.panel > summary b { margin: 0; font-size: 1rem; min-width: 0; }
+details.panel > summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+details.panel[open] > summary { margin-bottom: 8px; }
+details.panel .pbody { min-width: 0; }
+details.panel .pbody > :first-child { margin-top: 0; }
+details.panel .pbody > :last-child { margin-bottom: 0; }
+details.panel.flat { margin: 0 0 10px; }
+details.panel.flat > summary, details.panel.flat > summary b { color: var(--brand); font-size: .9rem; }
+@media (prefers-reduced-motion: reduce) { details.panel > summary::before { transition: none; } }
 </style>

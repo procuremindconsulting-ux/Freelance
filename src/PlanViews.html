@@ -96,9 +96,9 @@ async function planTabIntroiti() {
       (s.arretrato ? '<span class="badge warn">Oltre il termine</span>' : '') + (s.previsto ? '<span class="badge info">Previsto</span>' : '') + '</span><span class="mono amt">' + eur(s.importo) + '</span></div>' +
       '<div class="l2"><span class="d">' + dIt(s.data) + '</span><span class="w">' + esc([s.committente || s.cliente, s.categoria, s.totale !== s.importo ? 'residuo di ' + eur(s.totale) : ''].filter(Boolean).join(' · ')) + '</span></div></button>').join('')
     : '<div class="muted small">Nessun compenso stimato in questo mese.</div>';
-  const stime = '<div class="card"><h3>Stima dai compensi</h3><p class="small">Ogni compenso non ancora incassato viene stimato <b>' + (lag === 0 ? 'nello stesso mese' : lag === 1 ? '1 mese dopo' : lag + ' mesi dopo') + '</b> la sua maturazione; i compensi previsti (attività future) contano come quelli maturati. ' +
+  const stime = '<div class="card"><h3>Stima dai compensi</h3>' + panel('piano-stima', 'Come funziona la stima', '<p>Ogni compenso non ancora incassato viene stimato <b>' + (lag === 0 ? 'nello stesso mese' : lag === 1 ? '1 mese dopo' : lag + ' mesi dopo') + '</b> la sua maturazione; i compensi previsti (attività future) contano come quelli maturati. ' +
     'Quelli che avrebbero dovuto essere pagati in un mese già passato finiscono nel mese corrente.' +
-    (st.n ? ' Storico: i tuoi compensi sono stati incassati in media dopo <b>' + st.giorni + ' giorni</b> (su ' + st.n + ' incassati per intero).' : ' Non ci sono ancora compensi incassati per intero da cui ricavare un tempo medio.') + '</p>' +
+    (st.n ? ' Storico: i tuoi compensi sono stati incassati in media dopo <b>' + st.giorni + ' giorni</b> (su ' + st.n + ' incassati per intero).' : ' Non ci sono ancora compensi incassati per intero da cui ricavare un tempo medio.') + '</p>', { flat: true, small: true }) +
     '<div class="form">' + fSelect('ritardo', 'Incasso stimato', lagOpts, String(lag), { cls: 'full' }) + '</div>' +
     '<h3 style="margin:14px 0 8px">Compensi stimati in ' + esc(ymLabel(d.mese)) + ' <span class="muted small">(' + d.stime.length + ')</span></h3>' + stimeHtml + '</div>';
   const voci = '<div class="card"><h3>Voci inserite a mano</h3>' + (d.voci.length ? d.voci.map((r) => {
@@ -106,7 +106,7 @@ async function planTabIntroiti() {
     return '<button class="item cmp catstripe" style="--catc:' + esc(col) + '" data-pint="' + esc(r.id) + '"><div class="l1"><span class="t">' + esc(r.descrizione) + '</span><span class="bd">' + (r.data > S.boot.today ? '<span class="badge info">Pianificata</span>' : '') + '</span><span class="mono amt">' + eur(r.importo) + '</span></div>' +
       '<div class="l2"><span class="d">' + dIt(r.data) + '</span><span class="w">' + esc([r.categoria || 'senza categoria', r.note].filter(Boolean).join(' · ')) + '</span></div></button>';
   }).join('') : '<div class="empty">Nessuna voce in questo mese.<br>Tocca <b>+</b> per aggiungerne una (per esempio i proventi piscina).</div>') +
-    '<p class="small muted" style="margin-top:8px">I compensi non vanno inseriti qui: sono già conteggiati nella stima. Usa le voci a mano per gli introiti che non passano dai compensi.</p></div>';
+    '<div style="margin-top:10px">' + panel('piano-voci', 'Quali voci inserire', 'I compensi non vanno inseriti qui: sono già conteggiati nella stima. Usa le voci a mano per gli introiti che non passano dai compensi.', { flat: true, small: true }) + '</div></div>';
   return {
     html: planMonthNav(ymLabel(d.mese), d.mese === d.mese_corrente) + hero + arr + kpis + cats + stime + voci,
     bind(v) {
@@ -147,7 +147,7 @@ async function planTabSpese() {
   }).join('') : '<div class="empty">Nessuna spesa in questo mese.<br>Tocca <b>+</b> per aggiungerne una, oppure importa un file CSV.</div>';
   return {
     html: planMonthNav(ymLabel(d.mese), d.mese === d.mese_corrente) + kpis + cats + tools + (d.troncato ? '<div class="notice warn">Mostro solo le prime ' + d.voci.length + ' spese del mese.</div>' : '') + list +
-      '<div class="notice" style="margin-top:12px">Qui pianifichi e registri le tue spese. Sono distinte dai <b>Costi (spese)</b> della sezione dedicata, che restano come indicatori di lavoro: nessun dato viene condiviso tra le due.</div>',
+      '<div style="margin-top:12px">' + panel('piano-spese', 'Come funziona', 'Qui pianifichi e registri le tue spese. Sono distinte dai <b>Costi (spese)</b> della sezione dedicata, che restano come indicatori di lavoro: nessun dato viene condiviso tra le due.', { small: true }) + '</div>',
     bind(v) {
       $$('[data-pspe]', v).forEach((b) => { b.onclick = () => openPianoVoce('spesa', b.dataset.pspe); });
       fab('Nuova spesa', () => openPianoVoce('spesa', null, { data: d.mese === d.mese_corrente ? S.boot.today : d.mese + '-01' }));
@@ -268,30 +268,30 @@ async function planTabReport() {
   const ranges = [['anno', 'Anno corrente (' + d.mese_corrente.slice(0, 4) + ')'], ['anno_prec', 'Anno precedente (' + (+d.mese_corrente.slice(0, 4) - 1) + ')'], ['ultimi12', 'Ultimi 12 mesi'], ['prossimi12', 'Prossimi 12 mesi']];
   const top = '<div class="form" style="margin-bottom:12px">' + fSelect('range', 'Periodo del report', ranges, pl.range, { cls: 'full' }) + '</div>' +
     (d.stima_mese_successivo.importo > 0 ? '<div class="notice ok">Incassi stimati dai compensi a <b>' + esc(ymLabel(d.stima_mese_successivo.mese)) + '</b>: <b>' + eur(d.stima_mese_successivo.importo) + '</b>' + (d.arretrati ? ' · compensi oltre il termine: ' + eur(d.arretrati) : '') + '</div>' : '');
-  const kpis = '<div class="grid kpis" style="margin-bottom:12px">' + planKpi('Introiti', eur(t.introiti), t.introiti_previsti ? 'di cui stimati ' + eur(t.introiti_previsti) : 'tutti già incassati') +
+  const kpis = panel('prep-totali', 'Totali del periodo', '<div class="grid kpis">' + planKpi('Introiti', eur(t.introiti), t.introiti_previsti ? 'di cui stimati ' + eur(t.introiti_previsti) : 'tutti già incassati') +
     planKpi('Spese', eur(t.spese), t.spese_previste ? 'di cui pianificate ' + eur(t.spese_previste) : 'tutte già sostenute') +
     planKpi('Saldo del periodo', '<span class="' + (t.saldo < 0 ? 'neg' : '') + '" style="' + (t.saldo < 0 ? 'color:var(--bad)' : '') + '">' + eur(t.saldo) + '</span>', t.risparmio_pct === null ? 'nessun introito' : 'il ' + num1.format(t.risparmio_pct) + '% degli introiti') +
-    planKpi('Spesa media mensile', eur(t.media_spese), 'su ' + d.serie.length + ' mesi') + '</div>';
-  const chart = '<div class="card"><h3>Introiti e spese per mese</h3>' + planChartMonths(d.serie) + '<p class="small muted" style="margin-bottom:0">Le barre chiare tratteggiate sono importi non ancora avvenuti: incassi stimati dai compensi, voci e spese con data futura. Il mese corrente è evidenziato.</p></div>';
+    planKpi('Spesa media mensile', eur(t.media_spese), 'su ' + d.serie.length + ' mesi') + '</div>', { h3: true });
+  const chart = panel('prep-grafico', 'Introiti e spese per mese', planChartMonths(d.serie) + '<p class="small muted" style="margin-bottom:0">Le barre chiare tratteggiate sono importi non ancora avvenuti: incassi stimati dai compensi, voci e spese con data futura. Il mese corrente è evidenziato.</p>', { h3: true });
   const body = d.serie.map((r) => '<tr class="' + (r.futuro ? 'fut' : '') + '"><td>' + esc(capFirst(ymLabel(r.k))) + (r.corrente ? ' <span class="badge info">oggi</span>' : '') + '</td><td>' + eur(r.introiti) + '</td><td>' + eur(r.spese) + '</td><td class="' + (r.saldo < 0 ? 'neg' : r.saldo > 0 ? 'pos' : 'dim') + '"><b>' + eur(r.saldo) + '</b></td><td class="' + (r.progressivo < 0 ? 'neg' : 'dim') + '">' + eur(r.progressivo) + '</td></tr>').join('');
-  const saldoChart = '<div class="card"><h3>Saldo mensile</h3>' + planChartSaldo(d.serie) + '<p class="small muted" style="margin-bottom:0">Introiti meno spese di ogni mese: verso l\'alto se positivo, verso il basso se negativo.</p></div>';
-  const saldo = '<div class="card"><h3>Dettaglio dei saldi mensili</h3><div class="tw"><table class="t"><thead><tr><th>Mese</th><th>Introiti</th><th>Spese</th><th>Saldo</th><th>Progressivo</th></tr></thead><tbody>' + body +
+  const saldoChart = panel('prep-saldo-grafico', 'Saldo mensile', planChartSaldo(d.serie) + '<p class="small muted" style="margin-bottom:0">Introiti meno spese di ogni mese: verso l\'alto se positivo, verso il basso se negativo.</p>', { h3: true });
+  const saldo = panel('prep-saldo-tab', 'Dettaglio dei saldi mensili', '<div class="tw"><table class="t"><thead><tr><th>Mese</th><th>Introiti</th><th>Spese</th><th>Saldo</th><th>Progressivo</th></tr></thead><tbody>' + body +
     '</tbody><tfoot><tr><td><b>Totale</b></td><td><b>' + eur(t.introiti) + '</b></td><td><b>' + eur(t.spese) + '</b></td><td class="' + (t.saldo < 0 ? 'neg' : 'pos') + '"><b>' + eur(t.saldo) + '</b></td><td></td></tr></tfoot></table></div>' +
     '<p class="small muted" style="margin-bottom:0">Il saldo progressivo parte da zero nel primo mese mostrato: non è il saldo del conto.' +
-    (t.mese_migliore ? ' Mese migliore: <b>' + esc(capFirst(ymLabel(t.mese_migliore.k))) + '</b> (' + eur(t.mese_migliore.saldo) + '); peggiore: <b>' + esc(capFirst(ymLabel(t.mese_peggiore.k))) + '</b> (' + eur(t.mese_peggiore.saldo) + ').' : '') + '</p></div>';
+    (t.mese_migliore ? ' Mese migliore: <b>' + esc(capFirst(ymLabel(t.mese_migliore.k))) + '</b> (' + eur(t.mese_migliore.saldo) + '); peggiore: <b>' + esc(capFirst(ymLabel(t.mese_peggiore.k))) + '</b> (' + eur(t.mese_peggiore.saldo) + ').' : '') + '</p>', { h3: true });
   const upBad = tipo === 'spese';
   const catRows = ct.righe.map((r) => '<tr><td><span class="dot" style="background:' + esc(planCatColor(r.vuota ? '' : r.nome)) + '"></span>' + esc(r.nome) + '</td><td>' + eur(r.mese_corrente) + (r.mese_precedente ? '<br>' + planDelta(r.mese_corrente, r.mese_precedente, upBad) : '') + '</td><td>' + eur(r.mese_precedente) + '</td><td>' + eur(r.anno_corrente) + '</td><td>' + eur(r.anno_precedente) + '</td></tr>').join('');
-  const cats = '<div class="card"><h3>' + (tipo === 'spese' ? 'Spese' : 'Introiti') + ' per categoria</h3>' +
+  const cats = panel('prep-categorie', (tipo === 'spese' ? 'Spese' : 'Introiti') + ' per categoria',
     '<div class="seg" role="tablist" aria-label="Tipo di categoria" style="margin-bottom:10px"><button role="tab" aria-selected="' + (tipo === 'spese') + '" class="' + (tipo === 'spese' ? 'on' : '') + '" data-pcat="spese">Spese</button><button role="tab" aria-selected="' + (tipo === 'introiti') + '" class="' + (tipo === 'introiti' ? 'on' : '') + '" data-pcat="introiti">Introiti</button></div>' +
     (ct.righe.length ? '<div class="tw"><table class="t"><thead><tr><th>Categoria</th><th>' + esc(capFirst(ymLabel(P.mese_corrente))) + '</th><th>' + esc(capFirst(ymLabel(P.mese_precedente))) + '</th><th>Anno ' + P.anno_corrente + '</th><th>Anno ' + P.anno_precedente + '</th></tr></thead><tbody>' + catRows +
       '</tbody><tfoot><tr><td><b>Totale</b></td><td><b>' + eur(ct.totali.mese_corrente) + '</b></td><td><b>' + eur(ct.totali.mese_precedente) + '</b></td><td><b>' + eur(ct.totali.anno_corrente) + '</b></td><td><b>' + eur(ct.totali.anno_precedente) + '</b></td></tr></tfoot></table></div>'
       : '<div class="empty">Nessun movimento in questi periodi.</div>') +
     '<div class="form" style="margin-top:10px">' + fCheck('soloOggi', 'Solo fino a oggi (escludi le voci con data futura e le stime)', pl.soloOggi, { cls: 'full' }) + '</div>' +
-    '<p class="small muted" style="margin-bottom:0">Di default conto tutto ciò che ha data nel periodo, comprese le voci pianificate e, per gli introiti, le stime dai compensi. La variazione ▲▼ confronta il mese corrente con il precedente' + (upBad ? ' (per le spese un aumento è in rosso).' : '.') + '</p></div>';
-  const help = '<details class="card"><summary><b>Come leggere il report</b></summary><div class="small"><p><b>Introiti</b> = pagamenti registrati sui compensi (per data di incasso) + anticipi ricevuti e non ancora assegnati + voci inserite a mano + <b>stima</b> di ciò che resta da incassare dei compensi (mese di maturazione + ritardo impostato nella scheda Introiti).</p>' +
-    '<p><b>Spese</b> = le voci della scheda Spese (a mano o importate), per data. <b>Saldo</b> = introiti − spese del mese. Le spese della sezione «Costi» non sono incluse.</p><p>Sono stime gestionali per pianificare, non contabilità né previsione fiscale.</p></div></details>';
+    '<div style="margin-top:10px">' + panel('prep-cat-nota', 'Cosa viene conteggiato', 'Di default conto tutto ciò che ha data nel periodo, comprese le voci pianificate e, per gli introiti, le stime dai compensi. La variazione ▲▼ confronta il mese corrente con il precedente' + (upBad ? ' (per le spese un aumento è in rosso).' : '.'), { flat: true, small: true }) + '</div>', { h3: true });
+  const help = panel('prep-come', 'Come leggere il report', '<p><b>Introiti</b> = pagamenti registrati sui compensi (per data di incasso) + anticipi ricevuti e non ancora assegnati + voci inserite a mano + <b>stima</b> di ciò che resta da incassare dei compensi (mese di maturazione + ritardo impostato nella scheda Introiti).</p>' +
+    '<p><b>Spese</b> = le voci della scheda Spese (a mano o importate), per data. <b>Saldo</b> = introiti − spese del mese. Le spese della sezione «Costi» non sono incluse.</p><p>Sono stime gestionali per pianificare, non contabilità né previsione fiscale.</p>', { small: true });
   return {
-    html: top + kpis + '<div class="cols2">' + chart + saldoChart + '</div>' + saldo + cats + help,
+    html: top + kpis + '<div class="cols2" style="align-items:start">' + chart + saldoChart + '</div>' + saldo + cats + help,
     bind(v) {
       $('[name="range"]', v).onchange = (e) => { S.plan.range = e.target.value; render(); };
       $$('[data-pcat]', v).forEach((b) => { b.onclick = () => { S.plan.catTipo = b.dataset.pcat; render(); }; });

@@ -70,10 +70,11 @@ function barChart(series, names, o) {
 function groupTable(rows, title, o) {
   o = o || {};
   const r = rows.slice(0, o.limit || 8);
-  if (!r.length) return '<div class="card"><h3>' + esc(title) + '</h3><div class="muted small">Nessun dato nel periodo.</div></div>';
-  return '<div class="card"><h3>' + esc(title) + '</h3><div class="tw"><table class="t"><thead><tr><th>Nome</th><th>Ore eff.</th><th>Ore fatt.</th><th>Maturato</th><th>Documentato</th><th>Incassato</th><th>Da incassare</th><th>Costi</th><th>€/h eff.</th></tr></thead><tbody>' +
+  const wrap = (inner) => o.pk ? panel(o.pk, title, inner, { h3: true }) : '<div class="card"><h3>' + esc(title) + '</h3>' + inner + '</div>'; // o.pk = comprimibile (Report)
+  if (!r.length) return wrap('<div class="muted small">Nessun dato nel periodo.</div>');
+  return wrap('<div class="tw"><table class="t"><thead><tr><th>Nome</th><th>Ore eff.</th><th>Ore fatt.</th><th>Maturato</th><th>Documentato</th><th>Incassato</th><th>Da incassare</th><th>Costi</th><th>€/h eff.</th></tr></thead><tbody>' +
     r.map((x) => '<tr><td>' + esc(x.nome) + '</td><td>' + hoursTxt(x.min_eff) + '</td><td>' + (x.min_fatt ? hoursTxt(x.min_fatt) : '—') + '</td><td>' + eur(x.compenso) + '</td><td>' + eur(x.documentato) + '</td><td>' + eur(x.incassato) + '</td><td>' + eur(x.residuo) + '</td><td>' + eur(x.spese_costo) + '</td><td>' + (x.tariffa_eff === null ? '—' : eur(x.tariffa_eff)) + '</td></tr>').join('') +
-    '</tbody></table></div>' + (rows.length > r.length ? '<div class="muted small">Primi ' + r.length + ' di ' + rows.length + ': vedi Report per l\'elenco completo.</div>' : '') + '</div>';
+    '</tbody></table></div>' + (rows.length > r.length ? '<div class="muted small">Primi ' + r.length + ' di ' + rows.length + ': vedi Report per l\'elenco completo.</div>' : ''));
 }
 
 // ---------- elenco attività (riga) ----------
@@ -142,7 +143,7 @@ VIEWS.dashboard = async function (v, p, token) {
     groupTable(d.report.per_cliente, 'Per cliente della prestazione', { limit: 5 }) + groupTable(d.report.per_committente, 'Per committente', { limit: 5 }) + groupTable(d.report.per_servizio, 'Per servizio', { limit: 5 }) +
     '<div class="card"><div class="row between"><h3>Attività recenti</h3><button class="btn sm" data-go="attivita">Vedi tutte</button></div>' +
     (d.recenti.length ? d.recenti.map(attItem).join('') : '<div class="muted small">Ancora nessuna attività registrata.</div>') + '</div>' +
-    '<details class="card"><summary><b>Come leggere i totali</b></summary><p class="small"><b>Maturato</b> = compenso lordo di competenza (data di maturazione nel periodo). <b>Documentato</b> = somma dei documenti con stato «emesso» collegati a quei compensi. <b>Incassato</b> = pagamenti ricevuti su quei compensi. Sono concetti distinti: un compenso può essere maturato ma non documentato, o incassato senza documento. L\'accantonamento è una stima gestionale, non “utile netto”.</p></details>';
+    panel('dash-come', 'Come leggere i totali', '<p class="small"><b>Maturato</b> = compenso lordo di competenza (data di maturazione nel periodo). <b>Documentato</b> = somma dei documenti con stato «emesso» collegati a quei compensi. <b>Incassato</b> = pagamenti ricevuti su quei compensi. Sono concetti distinti: un compenso può essere maturato ma non documentato, o incassato senza documento. L\'accantonamento è una stima gestionale, non “utile netto”.</p>');
   bindFilters(v, f, () => render());
   fab('Nuova attività', () => openAttivita(null));
 };

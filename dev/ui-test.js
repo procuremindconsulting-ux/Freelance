@@ -44,6 +44,10 @@ async function step(name, fn) {
   };
   const comboText = (scope, name) => page.locator(`${scope} .combo:has([name="${name}"]) .combo-in`).inputValue();
   const noOverflow = async () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1);
+  const reloadApp = async () => { await page.reload(); await page.waitForFunction(() => typeof S !== 'undefined' && S.boot && S.boot.initialized, null, { timeout: 15000 }); };
+  const goTo = async (v, sel) => { await page.evaluate((x) => go(x), v); if (sel) await page.waitForSelector(sel, { state: 'attached' }); await page.waitForTimeout(150); };
+  const isOpen = (k) => page.locator('#view details[data-pk="' + k + '"]').evaluate((e) => e.open);
+  const togglePanel = async (k) => { await page.click('#view details[data-pk="' + k + '"] > summary'); await page.waitForTimeout(150); };
 
   console.log('\nInterfaccia (mobile 390×844)');
   await page.goto(url);
@@ -326,6 +330,18 @@ async function step(name, fn) {
     await page.waitForSelector('.locrow');
     const t = await page.textContent('.locrow');
     assert.ok(t.includes('Via Roma 1') && t.includes('Milano') && t.includes('Condividi') && t.includes('Copia indirizzo'), t);
+    // Google Maps: link per ogni indirizzo (nuova scheda) e file per Google My Maps
+    const a = page.locator('.locrow a:has-text("Apri in Maps")').first();
+    assert.ok(decodeURIComponent(await a.getAttribute('href')).startsWith('https://www.google.com/maps/search/?api=1&query=Via Roma 1, '), await a.getAttribute('href'));
+    assert.strictEqual(await a.getAttribute('target'), '_blank');
+    assert.strictEqual(await isOpen('luoghi-mappa'), false, 'istruzioni chiuse di default');
+    await togglePanel('luoghi-mappa');
+    assert.ok((await page.textContent('#view details[data-pk="luoghi-mappa"]')).includes('Google My Maps'));
+    const [mm] = await Promise.all([page.waitForEvent('download'), page.click('#mmExport')]);
+    assert.strictEqual(mm.suggestedFilename(), 'luoghi_google_my_maps.csv');
+    const csv = fs.readFileSync(await mm.path(), 'utf8');
+    assert.ok(csv.startsWith('"Nome","Indirizzo","Telefono","Email"') && csv.includes('"Via Roma 1, ') && csv.includes('Milano'), csv);
+    await togglePanel('luoghi-mappa');
     await page.click('[data-vista="albero"]');
     await page.waitForSelector('[data-tree]');
   });
@@ -349,6 +365,23 @@ async function step(name, fn) {
     const [dl] = await Promise.all([page.waitForEvent('download'), page.click('.modal footer .primary')]);
     assert.ok(dl.suggestedFilename().startsWith('report_compensi'));
     await page.click('.modal footer button:has-text("Chiudi")');
+  });
+
+  await step('compensi: «Da incassare» mostra solo maturati + documentati, un secondo tocco toglie il filtro', async () => {
+    await goTo('compensi', '.stage');
+    await page.evaluate(() => { S.filters.cmp.stage = ''; }); await goTo('compensi', '.stage');
+    const cnt = async (s) => parseInt(((await page.locator('.stage[data-stage="' + s + '"] .n').textContent()).match(/(\d+) compens/) || [0, -1])[1], 10);
+    const shown = () => page.locator('.item.cmp[data-cmp]').count();
+    const all = await shown(), nMat = await cnt('maturato'), nDoc = await cnt('documentato'), nDa = await cnt('da_incassare');
+    assert.strictEqual(nDa, nMat + nDoc, 'il tasto conta maturati + documentati');
+    assert.ok(all > nDa, 'servono anche compensi già incassati/previsti per provare il filtro: tutti=' + all + ' da incassare=' + nDa);
+    await page.click('.stage[data-stage="da_incassare"]'); await page.waitForTimeout(250);
+    assert.strictEqual(await shown(), nDa, 'la lista ha tanti compensi quanti ne conta il tasto');
+    assert.ok((await page.textContent('#view')).includes('Mostro solo: Da incassare'));
+    await page.click('.stage[data-stage="da_incassare"]'); await page.waitForTimeout(250);
+    assert.strictEqual(await shown(), all, 'secondo tocco: di nuovo tutti');
+    await page.click('.stage[data-stage="maturato"]'); await page.waitForTimeout(250); assert.strictEqual(await shown(), nMat);
+    await page.click('button:has-text("Mostra tutti")'); await page.waitForTimeout(250); assert.strictEqual(await shown(), all);
   });
 
   await step('anticipi come movimenti: riga in Attività e Compensi, assegnazione scegliendo i compensi', async () => {
@@ -376,11 +409,37 @@ async function step(name, fn) {
   await step('report: totali e definizioni, nessun overflow', async () => {
     await page.click('.nav button[data-go="menu"]');
     await page.click('#view [data-go="report"]');
-    await page.waitForSelector('.card table.t');
+    await page.waitForSelector('#view details[data-pk="rep-totali"]', { state: 'attached' });
     const t = await page.textContent('#view');
     ['Compensi maturati (lordo)', 'Documentato / fatturato', 'Accantonamento gestionale stimato', 'Tariffa oraria effettiva', 'Definizioni'].forEach((k) => assert.ok(t.includes(k), k));
+    assert.strictEqual(await page.locator('#view details[data-pk][open]').count(), 0, 'Report: tutto chiuso di default');
+    assert.ok(await page.locator('#view details[data-pk]').count() >= 7, 'totali, grafici, 4 tabelle, definizioni');
+    await togglePanel('rep-totali'); // si aprono uno per volta
+    assert.ok(await page.locator('#view details[data-pk="rep-totali"] table.t').isVisible());
     assert.ok(await noOverflow());
     await shot('12-report');
+    await reloadApp(); await goTo('report', '#view details[data-pk="rep-totali"]');
+    assert.ok(await isOpen('rep-totali'), 'il pannello aperto resta aperto dopo il ricaricamento');
+    await togglePanel('rep-totali');
+  });
+
+  await step('pannelli «Come funziona»: comprimibili, chiusi all\'inizio, ricordati; Attività e Impostazioni senza', async () => {
+    for (const [v, k] of [['servizi', 'srv-come'], ['opportunita', 'opp-come'], ['spese', 'spe-come'], ['compensi', 'cmp-come']]) {
+      await goTo(v, '#view details[data-pk="' + k + '"]');
+      assert.strictEqual(await isOpen(k), false, k + ' chiuso');
+    }
+    await goTo('attivita', '.fab'); assert.strictEqual(await page.locator('#view details[data-pk]').count(), 0, 'Attività: nessun pannello');
+    await goTo('impostazioni', '#setSave'); assert.strictEqual(await page.locator('#view details').count(), 0, 'Impostazioni invariate');
+    await goTo('servizi', '#view details[data-pk="srv-come"]'); await togglePanel('srv-come');
+    assert.ok((await page.textContent('#view details[data-pk="srv-come"]')).includes('catalogo di prodotti'));
+    await goTo('compensi', '.stage'); await goTo('servizi', '#view details[data-pk="srv-come"]');
+    assert.ok(await isOpen('srv-come'), 'resta aperto cambiando schermata');
+    await reloadApp(); await goTo('servizi', '#view details[data-pk="srv-come"]');
+    assert.ok(await isOpen('srv-come'), 'resta aperto dopo il ricaricamento');
+    await goTo('opportunita', '#view details[data-pk="opp-come"]'); assert.strictEqual(await isOpen('opp-come'), false, 'gli altri restano chiusi');
+    await goTo('servizi', '#view details[data-pk="srv-come"]'); await togglePanel('srv-come');
+    await reloadApp(); await goTo('servizi', '#view details[data-pk="srv-come"]');
+    assert.strictEqual(await isOpen('srv-come'), false, 'richiuso e ricordato');
   });
 
   await step('importazione CSV: template, anteprima con errori/duplicati, conferma, log', async () => {
@@ -611,19 +670,32 @@ async function step(name, fn) {
     await page.click('.modal footer .primary');
   });
   await step('pianificatore: report con grafici mensili, saldi, categorie nei quattro periodi', async () => {
-    await page.click('[data-ptab="report"]'); await page.waitForSelector('.plan svg.chart');
+    await page.click('[data-ptab="report"]'); await page.waitForSelector('.plan svg.chart', { state: 'attached' });
+    assert.strictEqual(await page.locator('#view details[data-pk][open]').count(), 0, 'Report del pianificatore: tutto chiuso di default');
+    for (const k of ['prep-totali', 'prep-grafico', 'prep-saldo-grafico', 'prep-saldo-tab', 'prep-categorie', 'prep-come']) assert.strictEqual(await page.locator('#view details[data-pk="' + k + '"]').count(), 1, k);
+    for (const k of ['prep-totali', 'prep-grafico', 'prep-saldo-grafico', 'prep-saldo-tab', 'prep-categorie']) await togglePanel(k); // qui li apro per verificarli
     const t = await page.textContent('#view');
     ['Introiti e spese per mese', 'Saldo mensile', 'Progressivo', 'Spese per categoria', 'Ottobre 2026', 'Settembre 2026', 'Anno 2026', 'Anno 2025', 'affitto', 'Incassi stimati dai compensi a novembre 2026'].forEach((k) => assert.ok(t.includes(k), 'manca «' + k + '»'));
     assert.ok(await page.locator('.plan svg.chart').count() >= 2, 'due grafici');
     assert.ok(await noOverflow(), 'nessuno scroll orizzontale');
     await shot('25-piano-report');
     await page.evaluate(() => applyTheme('dark')); await shot('27-piano-report-dark'); await page.evaluate(() => applyTheme('auto'));
+    await togglePanel('prep-cat-nota'); assert.ok((await page.textContent('#view details[data-pk="prep-cat-nota"]')).includes('Di default conto tutto'));
     await page.click('[data-pcat="introiti"]'); await page.waitForSelector('.plan h3:has-text("Introiti per categoria")');
+    assert.ok(await isOpen('prep-categorie'), 'il pannello resta aperto cambiando scheda');
     assert.ok((await page.textContent('#view')).includes('proventi piscina'), 'categoria introiti');
-    await page.selectOption('[name="range"]', 'prossimi12'); await page.waitForSelector('.plan svg.chart');
+    await page.selectOption('[name="range"]', 'prossimi12'); await page.waitForSelector('.plan svg.chart', { state: 'attached' });
     assert.ok((await page.locator('.plan tbody tr').count()) >= 12, '12 mesi in tabella');
     await page.check('[name="soloOggi"]'); await page.waitForSelector('[name="soloOggi"]:checked');
-    await page.selectOption('[name="range"]', 'anno'); await page.waitForSelector('.plan svg.chart');
+    await page.selectOption('[name="range"]', 'anno'); await page.waitForSelector('.plan svg.chart', { state: 'attached' });
+    for (const k of ['prep-cat-nota', 'prep-categorie', 'prep-totali', 'prep-grafico', 'prep-saldo-grafico', 'prep-saldo-tab']) if (await isOpen(k)) await togglePanel(k); // prima i pannelli annidati
+  });
+  await step('pianificatore: spiegazioni di Introiti e Spese comprimibili e chiuse', async () => {
+    await page.click('[data-ptab="introiti"]'); await page.waitForSelector('#view details[data-pk="piano-stima"]', { state: 'attached' });
+    assert.strictEqual(await isOpen('piano-stima'), false); assert.strictEqual(await isOpen('piano-voci'), false);
+    await togglePanel('piano-stima'); assert.ok((await page.textContent('#view details[data-pk="piano-stima"]')).includes('viene stimato')); await togglePanel('piano-stima');
+    await page.click('[data-ptab="spese"]'); await page.waitForSelector('#view details[data-pk="piano-spese"]', { state: 'attached' });
+    assert.strictEqual(await isOpen('piano-spese'), false);
   });
   await step('pianificatore: modifica ed eliminazione di una voce', async () => {
     await page.click('[data-ptab="spese"]'); await page.waitForSelector('[data-pspe]');
@@ -677,7 +749,8 @@ async function step(name, fn) {
 
   await step('desktop: pianificatore, report leggibile senza scroll orizzontale', async () => {
     await dp.click('.nav button[data-go="piano"]'); await dp.waitForSelector('.plan .plan-hero');
-    await dp.click('[data-ptab="report"]'); await dp.waitForSelector('.plan svg.chart');
+    await dp.click('[data-ptab="report"]'); await dp.waitForSelector('.plan svg.chart', { state: 'attached' });
+    await dp.click('#view details[data-pk="prep-grafico"] > summary'); await dp.click('#view details[data-pk="prep-saldo-grafico"] > summary'); await dp.waitForTimeout(200);
     assert.ok(await dp.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
     if (SHOTS) await dp.screenshot({ path: path.join(OUT, '26-desktop-piano-report.png'), fullPage: true });
   });

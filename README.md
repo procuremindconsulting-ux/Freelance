@@ -107,9 +107,9 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Clienti e committenti** | Un'unica anagrafica con ruoli (cliente della prestazione, committente, pagatore) e committente predefinito. |
 | **Servizi e tariffe** | Il **catalogo dei prodotti**: codice, categoria (gestibile), oraria / giornaliera / importo fisso / senza compenso diretto, arrotondamento, trattamento fiscale. Attività, opportunità e compensi si scelgono da qui: niente titoli scritti a mano. |
 | **Opportunità commerciali** | Attività e spese si accumulano; il compenso lo inserisci tu quando lo conosci. |
-| **Compensi, documenti e pagamenti** | Non si inserisce nulla: l'elenco si compila dalle attività e i compensi si spostano tra i «serbatoi» **Previsto → Maturato → Documentato → Incassato**. Dentro ogni compenso emetti la fattura e registri gli incassi (parziali/multipli, metodo e pagatore). |
+| **Compensi, documenti e pagamenti** | Non si inserisce nulla: l'elenco si compila dalle attività e i compensi si spostano tra i «serbatoi» **Previsto → Maturato → Documentato → Incassato**. Toccando un serbatoio l'elenco mostra solo quei compensi; **Da incassare** = Maturati + Documentati; un secondo tocco (o «Mostra tutti») toglie il filtro. Dentro ogni compenso emetti la fattura e registri gli incassi (parziali/multipli, metodo e pagatore). |
 | **Costi (spese)** | Solo il costo vivo (importo sostenuto), contato a prescindere dalla fatturazione. Indicatore di costi particolari; l'eventuale addebito al cliente si gestisce come attività/compenso. |
-| **Clienti e committenti** | Vista ad albero (predefinita: committenti con i clienti sotto), elenco con spunte di ruolo e committente abituale, «Luoghi» con indirizzo e tasti Condividi / Copia indirizzo (un solo indirizzo per soggetto). |
+| **Clienti e committenti** | Vista ad albero (predefinita: committenti con i clienti sotto), elenco con spunte di ruolo e committente abituale, «Luoghi» con indirizzo e tasti **📍 Apri in Maps** (Google Maps in una nuova scheda), Condividi e Copia indirizzo (un solo indirizzo per soggetto). La pagina non può incorporare una mappa di Google (l'artefatto e Apps Script non caricano mappe esterne), quindi «Scarica per Google My Maps» produce un CSV (Nome, Indirizzo, Telefono, Email) da importare in Google My Maps: i pin restano nel tuo account e si aprono anche dall'app Google Maps. |
 | **Anticipi** | Movimenti come le attività: compaiono negli elenchi Attività e Compensi (💼), si creano con «Anticipo» e si assegnano spuntando i compensi da coprire (pagamento + documento se già fatturato); l'assegnazione si può annullare. |
 | **Report compensi** | Da Compensi: «Report» (tutti i filtrati) o selezione + «Report». Raggruppa per codice servizio e tariffa: giornate, ore, tariffa singola, totale; scarica CSV. |
 | **Colori** | 10 colori predefiniti legati alla categoria dell'attività, modificabili in Impostazioni. |
@@ -118,6 +118,7 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 | **Report** | Tutti i totali con definizioni, serie temporali e tabelle per cliente/committente/servizio/opportunità. |
 | **Importazione ed esportazione** | Inizializzazione, import CSV, export CSV, backup/ripristino JSON, registro importazioni. |
 | **Selezione multipla** | In ogni elenco (attività, clienti, servizi, opportunità, compensi, spese) «☑ Seleziona» permette di scegliere più elementi e: **modificare in blocco** con la stessa maschera di inserimento (ogni campo ha «Modifica», che si spunta da solo quando lo tocchi), **eliminare**, e per attività/compensi **emettere fattura** o **registrare incasso** su tutti. La modifica in blocco valida tutto prima: se un elemento non è valido non cambia nulla. |
+| **Pannelli comprimibili** | I testi «Come funziona» (Compensi, Servizi, Opportunità, Costi, Pianificatore Introiti/Spese, «Come leggere i totali» in Dashboard) e **ogni riquadro dei Report** (Report e Pianificatore → Report, chiusi all'inizio: si aprono uno per volta) si aprono e si chiudono; l'app ricorda lo stato su questo dispositivo (memoria del browser). Attività e Impostazioni non ne hanno. |
 | **Impostazioni** | Trattamenti fiscali (fattura sì/no, accantonamento %, ritenuta %), arrotondamento, metodi di pagamento, categorie di servizio e di spesa. |
 
 ### Regole di calcolo (tutte verificate dai test)
@@ -128,7 +129,7 @@ Navigazione: barra inferiore su telefono (Home · Attività · Timer · Compensi
 - **Committente ≠ cliente:** il committente è precompilato uguale al cliente (o al committente predefinito del cliente) ma sempre modificabile; l'app mostra «committente uguale al cliente: sì/no». Il **pagatore effettivo** si registra sul singolo pagamento.
 - **Stato del compenso:** *Previsto* = prestazione solo pianificata; *Maturato* = prestazione svolta, ti spetta. Per le attività è maturato se la data è oggi o passata, previsto se futura (modificabile).
 - **Trattamento fiscale** (il primo dell'elenco, di serie «Fattura - regime forfettario», è il predefinito per servizi, attività e compensi; elenco in Impostazioni, scelto sul servizio e modificabile sulla singola attività): decide se si emette fattura, l'accantonamento % (25% per «Fattura - regime forfettario», 0 per gli altri) e la ritenuta (20% per «Fattura con ritenuta d'acconto», vuota = nessuna). Percentuali ritoccabili su servizio e compenso. «Nessuna fattura» salta il documento.
-- **Serbatoi (derivati, non si impostano a mano):** *Previsto* → *Maturato* (svolto; con fattura: non ancora fatturato) → *Documentato* (fattura emessa per l'intero importo) → *Incassato* (pagato per intero). *Da incassare* = maturati + documentati (residuo). Il metodo di pagamento non determina mai lo stato del documento.
+- **Serbatoi (derivati, non si impostano a mano):** *Previsto* → *Maturato* (svolto; con fattura: non ancora fatturato) → *Documentato* (fattura emessa per l'intero importo) → *Incassato* (pagato per intero; il serbatoio «Incassati» elenca anche i compensi con un incasso parziale, per la quota già incassata). *Da incassare* = maturati + documentati (residuo). Il metodo di pagamento non determina mai lo stato del documento.
 - **Nessun doppio conteggio:** un compenso è una riga sola anche con più pagamenti/documenti; una spesa è una riga sola anche se collegata sia ad attività sia ad opportunità.
 - **Maturato vs previsto:** i compensi «previsti» non entrano in maturato/da incassare.
 - **Tariffa oraria effettiva** = compensi maturati ÷ ore effettive. **% tempo fatturabile** = minuti delle attività «fatturabili» ÷ minuti totali.
@@ -227,7 +228,10 @@ npm run dev              # http://localhost:8787 con dati di esempio (solo simul
 ```
 Il simulatore (`dev/gas-sim.js`) riproduce SpreadsheetApp/LockService/Utilities ecc. **Non è Google**: vedi `TESTS.md` per cosa è stato verificato e cosa va provato dopo la pubblicazione.
 
+> **Attenzione se pubblichi l'artefatto.** La versione pubblicata come artefatto su claude.ai contiene funzioni che non sono (ancora) in `src/`: movimenti di anticipo/rimborso, sconti sulle fatture, «netto» nei report, giornate intere, ecc. Non rigenerarla con `dev/build_artifact.py` e non ripubblicarla da `src/` prima di aver allineato `src/` a quella versione: cancellerebbe quelle funzioni. Le modifiche recenti sono state applicate sia a `src/` sia direttamente all'artefatto.
+
 ## 8. Limiti noti
+- Mappa dei luoghi: niente mappa incorporata, solo link a Google Maps e file per Google My Maps (le mappe esterne non si possono caricare in queste pagine). Lo stato aperto/chiuso dei pannelli è per dispositivo.
 - Nessun funzionamento offline e nessuna notifica in background (vincoli di Apps Script, v. sezione PWA).
 - Lettura per richiesta dell'intero foglio: pensato per uso personale (migliaia di righe, non centinaia di migliaia). Le liste mostrano al massimo 600 righe (filtra per periodo).
 - L'importazione non aggiorna record esistenti (solo inserimento, per sicurezza).

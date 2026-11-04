@@ -68,8 +68,9 @@ VIEWS.soggetti = async function (v, p, token) {
   const withAddr = rows.filter((s) => addrLine(s));
   let list;
   if (f.vista === 'luoghi') {
-    list = (withAddr.length ? withAddr.map((s) => '<div class="item locrow"><div class="t">' + esc(s.nome) + '</div><div class="m">' + esc(addrLine(s)) + '</div><div class="row"><button class="btn sm primary" data-share="' + esc(s.id) + '">Condividi</button><button class="btn sm" data-copy="' + esc(s.id) + '">Copia indirizzo</button><button class="btn sm link" data-sog="' + esc(s.id) + '">Modifica</button></div></div>').join('') : '<div class="empty">Nessun indirizzo registrato.<br>Aggiungi via, CAP e città nella scheda del cliente.</div>') +
+    list = (withAddr.length ? withAddr.map((s) => '<div class="item locrow"><div class="t">' + esc(s.nome) + '</div><div class="m">' + esc(addrLine(s)) + '</div><div class="row"><a class="btn sm primary" target="_blank" rel="noopener" href="' + esc(mapsUrl(s)) + '">📍 Apri in Maps</a><button class="btn sm" data-share="' + esc(s.id) + '">Condividi</button><button class="btn sm" data-copy="' + esc(s.id) + '">Copia indirizzo</button><button class="btn sm link" data-sog="' + esc(s.id) + '">Modifica</button></div></div>').join('') : '<div class="empty">Nessun indirizzo registrato.<br>Aggiungi via, CAP e città nella scheda del cliente.</div>') +
       (rows.length > withAddr.length ? '<div class="muted small" style="margin-top:8px">' + (rows.length - withAddr.length) + ' soggetti senza indirizzo.</div>' : '');
+    if (withAddr.length) list = luoghiMapPanel(withAddr.length) + list;
   } else if (f.vista === 'elenco') list = rows.map((s) => sogRow(s, { ant })).join('');
   else list = treeHtml(rows, ant);
   v.innerHTML = '<div class="seg" role="tablist" style="margin-bottom:10px">' + [['albero', '🌳 Albero'], ['elenco', '☰ Elenco'], ['luoghi', '📍 Luoghi']].map((x) => '<button data-vista="' + x[0] + '" class="' + (f.vista === x[0] ? 'on' : '') + '">' + x[1] + '</button>').join('') + '</div>' +
@@ -81,9 +82,24 @@ VIEWS.soggetti = async function (v, p, token) {
   $$('[data-sog]', v).forEach((b) => { b.onclick = () => openSoggetto(b.dataset.sog); });
   $$('[data-share]', v).forEach((b) => { b.onclick = () => shareAddr(S.sog[b.dataset.share]); });
   $$('[data-copy]', v).forEach((b) => { b.onclick = () => copyAddr(S.sog[b.dataset.copy]); });
+  const mmx = $('#mmExport', v); if (mmx) mmx.onclick = () => exportMyMaps(rows);
   fab('Nuovo soggetto', () => openSoggetto(null));
   if (f.vista !== 'luoghi') selectable(v, { table: 'Soggetti', attr: 'sog', noun: 'soggetto', nouns: 'soggetti' });
 };
+/** Pannello «Mappa con tutti i pin»: la pagina non può incorporare mappe esterne, quindi prepara il file per Google My Maps. */
+function luoghiMapPanel(n) {
+  return panel('luoghi-mappa', 'Mappa con tutti i pin', '<p>Questa pagina non può mostrare al suo interno una mappa di Google. Per vedere tutti i luoghi come pin su Google Maps:</p>' +
+    '<ol style="margin:0 0 10px;padding-left:20px"><li>scarica il file con i tuoi luoghi;</li><li>apri Google My Maps, scegli «Crea una nuova mappa» e poi «Importa»;</li><li>carica il file, indica la colonna <b>Indirizzo</b> per posizionare i pin e <b>Nome</b> come titolo.</li></ol>' +
+    '<p>La mappa resta nel tuo account Google e si apre anche dall\'app Google Maps. Se aggiungi o cambi indirizzi, scarica di nuovo il file e importalo come nuovo livello.</p>' +
+    '<div class="row"><button class="btn sm primary" id="mmExport">⬇ Scarica per Google My Maps (' + n + ')</button><a class="btn sm" target="_blank" rel="noopener" href="https://www.google.com/maps/d/">Apri My Maps</a></div>', { small: true });
+}
+/** CSV per Google My Maps: separatore virgola, UTF-8, una riga per luogo con indirizzo. */
+function exportMyMaps(rows) {
+  const q = (x) => '"' + String(x === undefined || x === null ? '' : x).replace(/"/g, '""') + '"';
+  const list = rows.filter((s) => addrLine(s));
+  const csv = [['Nome', 'Indirizzo', 'Telefono', 'Email'].map(q).join(',')].concat(list.map((s) => [s.nome, addrLine(s), s.telefono, s.email].map(q).join(','))).join('\r\n') + '\r\n';
+  downloadText('luoghi_google_my_maps.csv', csv, 'text/csv');
+}
 /** after(saved): chiamata dopo il salvataggio (es. per selezionare il soggetto appena creato in un altro campo). */
 function openSoggetto(id, after, preset) {
   const rec = id ? S.sog[id] : null;
@@ -198,7 +214,7 @@ VIEWS.servizi = async function (v, p, token) {
   const r = await call('list', { table: 'Servizi', filters: f });
   if (stale(token)) return;
   v.innerHTML = '<div class="filters">' + fInput('q', 'Cerca', f.q, { ph: 'nome, codice, categoria…' }).replace('<input', '<input data-f="q"') + fSelect('attivo', 'Stato', [['', 'Tutti'], ['si', 'Attivi'], ['no', 'Non attivi']], f.attivo).replace('<select', '<select data-f="attivo"') + '</div>' +
-    '<div class="notice">Questo è il tuo <b>catalogo di prodotti</b>: attività, opportunità e compensi si scelgono da qui, senza scrivere testi a mano. Ogni attività salva una copia della tariffa del momento: cambiare il catalogo non modifica gli importi storici.</div>' +
+    panel('srv-come', 'Come funziona', 'Questo è il tuo <b>catalogo di prodotti</b>: attività, opportunità e compensi si scelgono da qui, senza scrivere testi a mano. Ogni attività salva una copia della tariffa del momento: cambiare il catalogo non modifica gli importi storici.', { small: true }) +
     (r.rows.length ? r.rows.map((s) => { const col = catColor(s.categoria); return '<button class="item catstripe" style="--catc:' + esc(col || 'var(--line)') + '" data-srv="' + esc(s.id) + '"><div class="row between"><span class="t">' + (col ? '<span class="dot" style="background:' + esc(col) + '"></span>' : '') + esc(s.nome) + (s.attivo === 'no' ? ' <span class="badge">non attivo</span>' : '') + '</span><span class="mono t">' + (s.modalita_prezzo === 'nessuno' ? '—' : s.tariffa === '' ? 'tariffa da inserire' : eur(s.tariffa) + (s.modalita_prezzo === 'oraria' ? '/h' : s.modalita_prezzo === 'giornaliera' ? '/giorno' : '')) + '</span></div>' +
       ((s.descrizione || s.codice) ? '<div class="m">' + esc(s.descrizione || '') + (s.codice ? (s.descrizione ? ' · ' : '') + '<span class="mono"><b>' + esc(s.codice) + '</b></span>' : '') + '</div>' : '') +
       '<div class="m">' + esc([lab(L.modalita, s.modalita_prezzo), s.categoria, s.trattamento_fiscale].filter(Boolean).join(' · ')) + '</div></button>'; }).join('') : '<div class="empty">Nessun servizio a catalogo.<br>Tocca <b>+</b> per crearne uno o importa un CSV.</div>');
@@ -248,7 +264,7 @@ VIEWS.opportunita = async function (v, p, token) {
   if (stale(token)) return;
   const byOpp = {}; rep.per_opportunita.forEach((x) => { byOpp[x.id] = x; });
   v.innerHTML = '<div class="filters">' + fInput('q', 'Cerca', f.q, { ph: 'nome…' }).replace('<input', '<input data-f="q"') + fSelect('stato', 'Stato', [['', 'Tutte']].concat(Object.keys(L.oppStato).map((k) => [k, L.oppStato[k]])), f.stato).replace('<select', '<select data-f="stato"') + '</div>' +
-    '<div class="notice">Registra tempo e spese su un cliente collegandoli a un\'opportunità; quando il contratto si chiude, inserisci a mano il compenso spettante. Nessun calcolo automatico.</div>' +
+    panel('opp-come', 'Come funziona', 'Registra tempo e spese su un cliente collegandoli a un\'opportunità; quando il contratto si chiude, inserisci a mano il compenso spettante. Nessun calcolo automatico.', { small: true }) +
     (r.rows.length ? r.rows.map((o) => { const x = byOpp[o.id] || {}; return '<button class="item" data-opp="' + esc(o.id) + '"><div class="row between"><span class="t">' + esc(o.nome) + '</span><span class="badge ' + (badgeCls[o.stato] || '') + '">' + esc(lab(L.oppStato, o.stato)) + '</span></div><div class="m">' + esc([nSog(o.cliente_id), nSrv(o.servizio_id), 'aperta il ' + dIt(o.data_apertura)].filter(Boolean).join(' · ')) + '</div><div class="m">' + esc((x.n || 0) + ' attività · ' + minTxt(x.min_eff || 0) + ' · spese addebitate ' + eur(x.spese_addebitate || 0) + ' · compenso ' + eur(x.compenso || 0)) + '</div></button>'; }).join('') : '<div class="empty">Nessuna opportunità commerciale.<br>Tocca <b>+</b> per aprirne una.</div>');
   bindFilters(v, f, () => render());
   $$('[data-opp]', v).forEach((b) => { b.onclick = () => openOppDetail(b.dataset.opp); });
@@ -308,22 +324,34 @@ async function openOppDetail(id) {
 // =====================================================================
 S.filters.cmp = { periodo: 'tutto', from: '', to: '', committente_id: '', cliente_id: '', stage: '', q: '' };
 const STAGES = [['previsto', 'Previsti', 'solo pianificati'], ['maturato', 'Maturati', 'svolti, da fatturare o da incassare'], ['documentato', 'Documentati', 'fattura emessa, da incassare'], ['incassato', 'Incassati', 'pagati per intero']];
+/** Quali compensi mostra ogni serbatoio. Il tasto «Da incassare» somma Maturati e Documentati; «Incassati» comprende anche chi ha già incassato una parte. */
+const STAGE_MATCH = {
+  previsto: (c) => c._v.stage === 'previsto',
+  maturato: (c) => c._v.stage === 'maturato',
+  documentato: (c) => c._v.stage === 'documentato',
+  incassato: (c) => c._v.stage === 'incassato' || (c.stato_compenso === 'maturato' && c._v.incassato > 0),
+  da_incassare: (c) => c._v.stage === 'maturato' || c._v.stage === 'documentato'
+};
+const STAGE_LABEL = { previsto: 'Previsti', maturato: 'Maturati', documentato: 'Documentati', incassato: 'Incassati', da_incassare: 'Da incassare' };
 VIEWS.compensi = async function (v, p, token) {
   const f = S.filters.cmp;
   const r = await call('list', { table: 'Compensi', filters: srvFilterPayload(f) });
   if (stale(token)) return;
   const by = {}; STAGES.forEach((s) => { by[s[0]] = { n: 0, importo: 0, residuo: 0, incassato: 0 }; });
   r.rows.forEach((c) => { const b = by[c._v.stage]; b.n++; b.importo += c._v.importo; b.residuo += c._v.residuo; b.incassato += c._v.incassato; });
-  const amount = { previsto: by.previsto.importo, maturato: by.maturato.residuo, documentato: by.documentato.residuo, incassato: r.rows.filter((c) => c.stato_compenso === 'maturato').reduce((a, c) => a + c._v.incassato, 0) };
-  const daIncassare = amount.maturato + amount.documentato;
-  const rows = f.stage ? r.rows.filter((c) => c._v.stage === f.stage) : r.rows;
+  const incRows = r.rows.filter(STAGE_MATCH.incassato);
+  by.incassato = { n: incRows.length, importo: 0, residuo: 0, incassato: incRows.reduce((a, c) => a + c._v.incassato, 0) };
+  const amount = { previsto: by.previsto.importo, maturato: by.maturato.residuo, documentato: by.documentato.residuo, incassato: by.incassato.incassato };
+  const daIncassare = amount.maturato + amount.documentato, nDaInc = by.maturato.n + by.documentato.n;
+  const rows = STAGE_MATCH[f.stage] ? r.rows.filter(STAGE_MATCH[f.stage]) : r.rows;
   const an = (await call('list', { table: 'Anticipi', filters: { aperti: true, committente_id: f.committente_id, cliente_id: f.cliente_id } }, { silent: true }).catch(() => ({ rows: [] }))).rows;
   if (stale(token)) return;
   const antStrip = an.length ? '<h3 style="margin:4px 0 6px">Anticipi disponibili</h3>' + an.map(antItem).join('') : '';
   v.innerHTML = filterBar(f, { cliente: true, committente: true, q: true }) +
-    '<details class="card" style="margin-bottom:8px"><summary><b>Come funziona</b></summary><div class="small" style="margin-top:6px">Qui <b>non si inserisce nulla</b>: i compensi nascono da soli dalle attività. Ogni compenso si sposta tra questi «serbatoi»: <b>Previsto</b> (pianificato) → <b>Maturato</b> (svolto) → <b>Documentato</b> (fattura emessa) → <b>Incassato</b> (pagato). Dentro ogni compenso emetti la fattura e registri gli incassi.</div></details>' +
+    panel('cmp-come', 'Come funziona', 'Qui <b>non si inserisce nulla</b>: i compensi nascono da soli dalle attività. Ogni compenso si sposta tra questi «serbatoi»: <b>Previsto</b> (pianificato) → <b>Maturato</b> (svolto) → <b>Documentato</b> (fattura emessa) → <b>Incassato</b> (pagato). Dentro ogni compenso emetti la fattura e registri gli incassi.', { small: true }) +
     '<div class="stages">' + STAGES.map((s) => '<button class="stage ' + (f.stage === s[0] ? 'on' : '') + '" data-stage="' + s[0] + '"><div class="l">' + s[1] + '</div><div class="v">' + eur(amount[s[0]]) + '</div><div class="n">' + by[s[0]].n + (by[s[0]].n === 1 ? ' compenso' : ' compensi') + '</div></button>').join('') +
-    '<button class="stage ' + (f.stage === '' ? 'on' : '') + '" data-stage=""><div class="l">Da incassare</div><div class="v">' + eur(daIncassare) + '</div><div class="n">maturati + documentati · mostra tutti</div></button></div>' +
+    '<button class="stage ' + (f.stage === 'da_incassare' ? 'on' : '') + '" data-stage="da_incassare"><div class="l">Da incassare</div><div class="v">' + eur(daIncassare) + '</div><div class="n">' + nDaInc + (nDaInc === 1 ? ' compenso' : ' compensi') + ' · maturati + documentati</div></button></div>' +
+    (STAGE_MATCH[f.stage] ? '<div class="row small" style="margin:-4px 0 8px"><span class="muted">Mostro solo: <b>' + esc(STAGE_LABEL[f.stage]) + '</b> (' + rows.length + ')</span><button class="btn link" data-stage="">Mostra tutti</button></div>' : '') +
     antStrip +
     '<div class="row" style="margin:2px 0 8px;justify-content:flex-end"><button class="btn sm" id="newAnt">💼 Anticipo</button><button class="btn sm" id="repCmp">📄 Report</button></div>' +
     (rows.length ? rows.map((c) => {
@@ -334,7 +362,7 @@ VIEWS.compensi = async function (v, p, token) {
         '<div class="l2"><span class="d">' + dIt(c.data_maturazione) + '</span>' + miniBar(c._v.stage, c._v.fattura) + '<span class="w">' + esc(w) + '</span></div></button>';
     }).join('') : '<div class="empty">Nessun compenso in questo serbatoio.<br>I compensi compaiono quando registri attività con una tariffa.</div>');
   bindFilters(v, f, () => render());
-  $$('[data-stage]', v).forEach((b) => { b.onclick = () => { f.stage = b.dataset.stage; render(); }; });
+  $$('[data-stage]', v).forEach((b) => { b.onclick = () => { f.stage = f.stage === b.dataset.stage ? '' : b.dataset.stage; render(); }; }); // un secondo tocco toglie il filtro
   $$('[data-cmp]', v).forEach((b) => { b.onclick = () => openCompenso(b.dataset.cmp); });
   $('#newAnt', v).onclick = () => openAnticipoForm(null, { committente_id: f.committente_id, cliente_id: f.cliente_id });
   $('#repCmp', v).onclick = () => openReportCompensi(null, f);
@@ -437,7 +465,7 @@ VIEWS.spese = async function (v, p, token) {
   v.innerHTML = filterBar(f, { q: true }) +
     '<div class="grid kpis" style="margin-bottom:12px"><div class="kpi"><div class="l">Costi nel periodo</div><div class="v">' + eur(tot) + '</div><div class="s">' + r.rows.length + (r.rows.length === 1 ? ' voce' : ' voci') + '</div></div></div>' +
     (r.rows.length ? r.rows.map((s) => '<button class="item" data-spe="' + esc(s.id) + '"><div class="row between"><span class="t">' + esc(s.descrizione) + '</span><span class="mono t">' + eur(s.costo_effettivo) + '</span></div><div class="m">' + dIt(s.data) + ' · ' + esc(s.categoria || 'senza categoria') + (s.attivita_id ? ' · attività collegata' : '') + (s.opportunita_id ? ' · 🎯 ' + esc(nOpp(s.opportunita_id)) : '') + '</div></button>').join('') : '<div class="empty">Nessun costo in questo periodo.<br>Tocca <b>+</b> per registrarne uno.</div>') +
-    '<div class="notice">Qui si registrano solo i <b>costi vivi</b> (energia, pedaggi, …) come indicatore. Le trasferte da addebitare le gestisci come attività con il servizio a catalogo.</div>';
+    panel('spe-come', 'Come funziona', 'Qui si registrano solo i <b>costi vivi</b> (energia, pedaggi, …) come indicatore. Le trasferte da addebitare le gestisci come attività con il servizio a catalogo.', { small: true });
   bindFilters(v, f, () => render());
   $$('[data-spe]', v).forEach((b) => { b.onclick = () => openSpesa(b.dataset.spe); });
   fab('Nuovo costo', () => openSpesa(null));

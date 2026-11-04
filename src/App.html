@@ -315,6 +315,8 @@ function nextFreeColor() {
 
 // ---------- indirizzi: condividi e copia ----------
 const addrLine = (s) => [s.indirizzo, [s.cap, s.citta].filter(Boolean).join(' ') + (s.provincia ? ' (' + s.provincia + ')' : '')].filter((x) => x && String(x).trim()).join(', ');
+/** Apre l'indirizzo su Google Maps (in un'altra scheda). */
+const mapsUrl = (s) => 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(addrLine(s));
 async function copyText(t) {
   try { await navigator.clipboard.writeText(t); return true; }
   catch (e) { const ta = document.createElement('textarea'); ta.value = t; document.body.appendChild(ta); ta.select(); let ok = false; try { ok = document.execCommand('copy'); } catch (e2) { /* ignora */ } ta.remove(); return ok; }
@@ -327,6 +329,27 @@ async function shareAddr(s) {
   const ok = await copyText(t);
   toast(ok ? 'La condivisione non è disponibile in questa vista: ho copiato l\'indirizzo' : 'Condivisione non disponibile in questa vista', ok ? '' : 'err');
 }
+
+// ---------- pannelli comprimibili: ricordano se erano aperti o chiusi ----------
+const PANEL_STORE = 'ft-pannelli';
+const panelMem = {}; // copia in memoria: vale anche quando lo storage del browser non è disponibile
+function panelMap() { let m = {}; try { m = JSON.parse(localStorage.getItem(PANEL_STORE) || '{}') || {}; } catch (e) { m = {}; } return Object.assign(m, panelMem); }
+/** Stato di un pannello: la scelta fatta dall'utente se c'è, altrimenti il predefinito. */
+function panelOpen(key, def) { const m = panelMap(); return Object.prototype.hasOwnProperty.call(m, key) ? !!m[key] : !!def; }
+/** Pannello comprimibile. key = nome stabile con cui l'app ricorda lo stato; o.open = aperto di default; o.h3 = titolo come intestazione;
+ *  o.flat = senza riquadro (dentro un altro riquadro); o.small = testo piccolo. */
+function panel(key, title, body, o) {
+  o = o || {};
+  return '<details class="' + (o.flat ? 'panel flat' : 'card panel') + '" data-pk="' + esc(key) + '"' + (o.open ? ' data-def="1"' : '') + (panelOpen(key, o.open) ? ' open' : '') + '><summary>' +
+    (o.h3 ? '<h3>' + esc(title) + '</h3>' : '<b>' + esc(title) + '</b>') + '</summary><div class="pbody' + (o.small ? ' small' : '') + '">' + body + '</div></details>';
+}
+document.addEventListener('toggle', (e) => {
+  const d = e.target;
+  if (!d || !d.matches || !d.matches('details[data-pk]')) return;
+  const k = d.dataset.pk, m = panelMap();
+  if (d.open === d.hasAttribute('data-def')) { delete m[k]; delete panelMem[k]; } else { m[k] = panelMem[k] = d.open; } // si ricorda solo ciò che differisce dal predefinito
+  try { localStorage.setItem(PANEL_STORE, JSON.stringify(m)); } catch (err) { /* storage non disponibile: vale per questa visita */ }
+}, true);
 
 // ---------- anagrafiche in memoria (riferimenti) ----------
 function setRefs(b) {

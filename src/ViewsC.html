@@ -13,11 +13,11 @@ VIEWS.report = async function (v, p, token) {
   if (stale(token)) return;
   const t = rep.totali;
   const row = (l, val, note) => '<tr><td>' + esc(l) + '</td><td><b>' + val + '</b></td><td class="muted" style="white-space:normal;text-align:left">' + (note || '') + '</td></tr>';
-  const tbl = (rows, title) => groupTable(rows, title, { limit: 200 });
+  const tbl = (rows, title, pk) => groupTable(rows, title, { limit: 200, pk });
   v.innerHTML = filterBar(f, { cliente: true, committente: true, servizio: true, opp: true, extra: [
     { k: 'categoria', l: 'Categoria', opts: [['', 'Tutte']].concat(setList('categorie_servizio').map((x) => [x, x])) },
     { k: 'gran', l: 'Dettaglio grafico', opts: [['', 'Automatico'], ['giorno', 'Giorno'], ['settimana', 'Settimana'], ['mese', 'Mese']] }] }) +
-    '<div class="card"><h3>Totali del periodo</h3><div class="tw"><table class="t"><tbody>' +
+    panel('rep-totali', 'Totali del periodo', '<div class="tw"><table class="t"><tbody>' +
     row('Ore effettive', minTxt(t.min_eff), t.n + ' attività') + row('Ore fatturabili arrotondate', t.min_fatt ? minTxt(t.min_fatt) : '—', 'solo dove è applicato un arrotondamento') +
     row('Tempo fatturabile / totale', t.perc_fatturabile === null ? '—' : num1.format(t.perc_fatturabile) + '%', 'attività contrassegnate «fatturabile»') +
     row('Compensi maturati (lordo)', eur(t.compenso), 'esclusi i compensi «previsti»: ' + eur(t.compensi_previsti)) +
@@ -27,13 +27,13 @@ VIEWS.report = async function (v, p, token) {
     row('Ritenuta d\'acconto stimata', eur(t.ritenuta_stimata), 'solo sui compensi dove l\'hai attivata') +
     row('Costi (spese)', eur(t.spese_costo), 'costi vivi registrati nel periodo') + row('Anticipi disponibili', eur(t.anticipi_residuo), 'ricevuti e non ancora assegnati ai compensi') +
     row('Tariffa oraria effettiva', t.tariffa_eff === null ? '—' : eur(t.tariffa_eff), 'compensi maturati ÷ ore effettive') +
-    '</tbody></table></div></div>' +
-    '<div class="card"><h3>Ore e compensi (' + esc(rep.gran) + ')</h3>' + barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.min_eff / 60] })), ['Ore effettive'], { gran: rep.gran, fmt: (x) => num1.format(x) + ' h', label: 'Ore' }) +
-    '<div style="height:10px"></div>' + barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.compenso, s.incassato] })), ['Maturato', 'Incassato'], { gran: rep.gran, fmt: eur, short: shortN, label: 'Compensi' }) + '</div>' +
-    tbl(rep.per_cliente, 'Per cliente della prestazione') + tbl(rep.per_committente, 'Per committente') + tbl(rep.per_servizio, 'Per servizio') + tbl(rep.per_opportunita, 'Per opportunità commerciale') +
-    '<details class="card" open><summary><b>Definizioni</b></summary><div class="small"><p><b>Maturato</b>: compensi lordi con stato «maturato» e data di maturazione nel periodo. <b>Documentato</b>: documenti «emessi» collegati a quei compensi (non è l\'incassato). <b>Incassato</b>: pagamenti collegati a quei compensi, anche parziali e multipli. <b>Da incassare</b>: maturato − incassato.</p>' +
+    '</tbody></table></div>', { h3: true }) +
+    panel('rep-grafico', 'Ore e compensi (' + rep.gran + ')', barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.min_eff / 60] })), ['Ore effettive'], { gran: rep.gran, fmt: (x) => num1.format(x) + ' h', label: 'Ore' }) +
+    '<div style="height:10px"></div>' + barChart(rep.serie.map((s) => ({ k: s.k, vals: [s.compenso, s.incassato] })), ['Maturato', 'Incassato'], { gran: rep.gran, fmt: eur, short: shortN, label: 'Compensi' }), { h3: true }) +
+    tbl(rep.per_cliente, 'Per cliente della prestazione', 'rep-cliente') + tbl(rep.per_committente, 'Per committente', 'rep-committente') + tbl(rep.per_servizio, 'Per servizio', 'rep-servizio') + tbl(rep.per_opportunita, 'Per opportunità commerciale', 'rep-opportunita') +
+    panel('rep-def', 'Definizioni', '<p><b>Maturato</b>: compensi lordi con stato «maturato» e data di maturazione nel periodo. <b>Documentato</b>: documenti «emessi» collegati a quei compensi (non è l\'incassato). <b>Incassato</b>: pagamenti collegati a quei compensi, anche parziali e multipli. <b>Da incassare</b>: maturato − incassato.</p>' +
     '<p><b>Nessun doppio conteggio</b>: un compenso è una riga sola anche con più pagamenti/documenti; una spesa è una riga sola anche se collegata ad attività e opportunità.</p>' +
-    '<p>L\'accantonamento e la ritenuta sono stime gestionali impostabili: non sono “utile netto” né un calcolo fiscale ufficiale. Verifica sempre con il tuo commercialista.</p></div></details>';
+    '<p>L\'accantonamento e la ritenuta sono stime gestionali impostabili: non sono “utile netto” né un calcolo fiscale ufficiale. Verifica sempre con il tuo commercialista.</p>', { small: true });
   bindFilters(v, f, () => render());
 };
 
