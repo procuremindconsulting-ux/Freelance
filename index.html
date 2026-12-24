@@ -4271,7 +4271,19 @@ const FT = (function () {
   }
 
   /* ---------- archivio persistente (db privato dell'artefatto → localStorage → memoria) ---------- */
+  // La memoria del browser può essere piena, bloccata o svuotata: non deve mai far fallire una lettura o un salvataggio su GitHub.
+  const LS = {
+    get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } },
+    del(k) { try { localStorage.removeItem(k); } catch (e) { /* niente */ } }
+  };
+  const SENZA_DATI = ['Impostazioni', 'Riepilogo', 'ImportLog'];
+  /** Quante righe di dati veri ci sono (impostazioni e riepiloghi esclusi): 0 = archivio vuoto. */
+  function righeDati(sheets) {
+    return (sheets || []).reduce((n, x) => SENZA_DATI.includes(x.name) ? n : n + (x.grid || []).slice(1).filter((r) => r.some((c) => c !== '' && c !== null && c !== undefined)).length, 0);
+  }
   const Store = {
+    remoteRows: 0, blocked: '', needToken: false,
     backend: 'memory', db: null, coll: null, saved: [], timer: null, chain: Promise.resolve(), ss: null, status: () => {},
     async init() {
       try {
@@ -4284,7 +4296,7 @@ const FT = (function () {
       } catch (e) { /* ripiega */ }
       const cfg = this.db ? null : ghConfig();
       if (cfg) { this.gh = Object.assign({ ready: false, sha: null, branch: 'main' }, cfg); this.backend = 'github'; }
-      else if (!this.db) { try { localStorage.setItem('ft_probe', '1'); localStorage.removeItem('ft_probe'); this.backend = 'local'; } catch (e) { this.backend = 'memory'; } }
+      else if (!this.db) { this.backend = 'memory'; this.needToken = true; } // l'archivio è il repository privato: senza collegamento non si lavora
     },
     async load() {
       let sheets = null;
@@ -4300,12 +4312,10 @@ const FT = (function () {
             });
             this.saved = meta.names.map((n, k) => ({ n: meta.chunks[k], hash: null }));
           }
-        } else if (this.backend === 'local') {
-          const t = localStorage.getItem('ft_workbook'); if (t) sheets = JSON.parse(t);
         } else if (this.backend === 'github') {
           sheets = await this.ghLoad();
         }
-      } catch (e) { this.status('error', 'Lettura dati non riuscita: ' + (e.message || e)); }
+      } catch (e) { this.blocked = 'Lettura dati non riuscita: ' + (e.message || e); if (this.gh) this.gh.ready = false; }
       return sheets;
     },
     ghUrl() {
@@ -4318,81 +4328,101 @@ const FT = (function () {
     /** GitHub risponde 404 sia se manca il file sia se manca il branch o l'accesso: qui si distinguono i casi. */
     async ghFallbackBranch() {
       const base = 'https://api.github.com/repos/' + this.gh.repo.split('/').map(encodeURIComponent).join('/');
-      const b = await fetch(base + '/branches/' + encodeURIComponent(this.gh.branch), { headers: this.ghHeaders() });
+      const b = await fetch(base + '/branches/' + encodeURIComponent(this.gh.branch), { headers: this.ghHeaders(), cache: 'no-store' });
       if (b.ok) return null;
-      const r = await fetch(base, { headers: this.ghHeaders() });
+      const r = await fetch(base, { headers: this.ghHeaders(), cache: 'no-store' });
       if (!r.ok) throw new Error('Repository dei dati non trovato, o token senza accesso (GitHub ' + r.status + ')');
       const def = (await r.json()).default_branch;
       return def && def !== this.gh.branch ? def : null;
     },
     async ghFetch() {
       const url = this.ghUrl() + '?ref=' + encodeURIComponent(this.gh.branch);
-      const meta = await fetch(url, { headers: this.ghHeaders() });
+      const meta = await fetch(url, { headers: this.ghHeaders(), cache: 'no-store' });
       if (meta.status === 404) {
         const alt = await this.ghFallbackBranch();
         if (!alt) return { missing: true }; // branch giusto, il file non c'è ancora: lo crea il primo salvataggio
         this.gh.branch = alt;
-        const cfg = ghConfig(); if (cfg) { cfg.branch = alt; localStorage.setItem('ft_gh', JSON.stringify(cfg)); }
+        const cfg = ghConfig(); if (cfg) { cfg.branch = alt; LS.set('ft_gh', JSON.stringify(cfg)); }
         return this.ghFetch();
       }
       if (!meta.ok) throw new Error('GitHub ' + meta.status + (meta.status === 401 || meta.status === 403 ? ': token non valido o senza permessi' : ''));
       const info = await meta.json();
-      const raw = await fetch(url, { headers: this.ghHeaders('application/vnd.github.raw+json') });
-      if (!raw.ok) throw new Error('GitHub ' + raw.status);
-      const text = await raw.text();
+      // contenuto e sha dalla stessa risposta: non possono riferirsi a due versioni diverse
+      let text;
+      if (info.encoding === 'base64' && info.content) text = base64ToUtf8(info.content);
+      else { // file oltre 1 MB
+        const raw = await fetch(this.ghUrl().replace(/\/contents\/.*$/, '/git/blobs/' + info.sha), { headers: this.ghHeaders('application/vnd.github.raw+json'), cache: 'no-store' });
+        if (!raw.ok) throw new Error('GitHub ' + raw.status);
+        text = await raw.text();
+      }
       return { sha: info.sha, text: text, sheets: JSON.parse(text) };
     },
     async ghLoad() {
-      const cache = localStorage.getItem('ft_workbook');
-      const cached = cache ? JSON.parse(cache) : null;
-      const pending = localStorage.getItem('ft_pending') === '1';
-      let remote;
-      try { remote = await this.ghFetch(); }
-      catch (e) {
-        this.loadError = e instanceof TypeError ? '' : (e.message || String(e));
-        return cached; // niente rete: si lavora sulla copia del dispositivo, poi si risincronizza
+      let cached = null;
+      try { cached = JSON.parse(LS.get('ft_workbook') || 'null'); } catch (e) { cached = null; }
+      const pending = LS.get('ft_pending') === '1' && righeDati(cached) > 0; // una copia vuota non è mai una modifica da salvare
+      let remote, err;
+      for (let i = 0; i < 3 && !remote; i++) { // all'apertura il telefono può non avere ancora la rete: si riprova
+        try { remote = await this.ghFetch(); }
+        catch (e) { err = e; if (!(e instanceof TypeError)) break; await new Promise((ok) => setTimeout(ok, 700 * (i + 1))); }
       }
-      if (remote.missing) { this.gh.ready = true; this.gh.sha = null; this.pendingPush = !!cached; return cached; }
-      if (pending && localStorage.getItem('ft_gh_sha') === remote.sha) { // modifiche locali non ancora salvate, il repository non è cambiato
-        this.gh.ready = true; this.gh.sha = remote.sha; this.pendingPush = true; return cached;
+      if (!remote) {
+        const rete = err instanceof TypeError;
+        this.loadError = rete ? '' : (err.message || String(err));
+        if (rete && righeDati(cached) > 0) return cached; // senza rete: si lavora sulla copia temporanea, poi si risincronizza
+        this.blocked = rete ? 'Nessuna connessione a GitHub.' : this.loadError; // mai proporre un archivio nuovo se non si è riusciti a leggere quello vero
+        return null;
       }
-      if (pending) { // modifiche locali e repository cambiato altrove: l'utente sceglie
-        const useRemote = window.confirm('Il repository è cambiato dopo l\'ultimo salvataggio di questo dispositivo.\n\nOK = usa la versione del repository (scarta le modifiche locali).\nAnnulla = salva le modifiche locali sul repository (la versione precedente resta nello storico git).');
-        if (!useRemote) { this.gh.ready = true; this.gh.sha = remote.sha; this.pendingPush = true; return cached; }
+      if (remote.missing) { this.gh.ready = true; this.gh.sha = null; this.remoteRows = 0; return null; }
+      this.gh.ready = true; this.gh.sha = remote.sha; this.remoteRows = righeDati(remote.sheets);
+      if (pending) {
+        const stesso = LS.get('ft_gh_sha') === remote.sha; // il repository non è cambiato: si completa il salvataggio rimasto a metà
+        if (stesso || window.confirm('Su questo dispositivo ci sono modifiche non ancora salvate, ma nel frattempo i dati nel repository sono cambiati.\n\nOK = tieni le modifiche di questo dispositivo e sovrascrivi il repository.\nAnnulla = usa i dati del repository (scelta consigliata).')) { this.pendingPush = true; return cached; }
+        LS.set('ft_scartato', LS.get('ft_workbook')); // le modifiche scartate restano recuperabili
       }
-      this.gh.ready = true; this.gh.sha = remote.sha; this.pendingPush = false;
-      localStorage.setItem('ft_gh_sha', remote.sha); localStorage.removeItem('ft_pending');
-      localStorage.setItem('ft_workbook', remote.text);
+      this.pendingPush = false;
+      LS.set('ft_gh_sha', remote.sha); LS.del('ft_pending'); LS.set('ft_workbook', remote.text);
       return remote.sheets;
     },
     notReady() { if (this.loadError) this.status('error', this.loadError); else this.status('offline'); },
     async ghSave(text) {
       if (!this.gh.ready) { this.notReady(); return; }
+      const righe = righeDati(JSON.parse(text));
+      if (this.remoteRows > 0 && righe === 0) { this.status('error', 'archivio vuoto, i dati nel repository non sono stati toccati. Ricarica la pagina.'); return; }
+      if (this.remoteRows > 20 && righe < this.remoteRows / 2 && !window.confirm('Stai per salvare ' + righe + ' righe al posto delle ' + this.remoteRows + ' presenti nel repository. Continuare?')) { this.status('error', 'salvataggio annullato'); return; }
       try {
         const body = { message: 'Aggiornamento dati ' + new Date().toISOString(), content: utf8ToBase64(text), branch: this.gh.branch };
         if (this.gh.sha) body.sha = this.gh.sha;
-        const r = await fetch(this.ghUrl(), { method: 'PUT', headers: Object.assign({ 'Content-Type': 'application/json' }, this.ghHeaders()), body: JSON.stringify(body) });
+        const r = await fetch(this.ghUrl(), { method: 'PUT', cache: 'no-store', headers: Object.assign({ 'Content-Type': 'application/json' }, this.ghHeaders()), body: JSON.stringify(body) });
         if (r.status === 409 || r.status === 422) { this.gh.ready = false; this.status('error', 'Conflitto: il repository è cambiato altrove. Ricarica la pagina per scegliere quale versione tenere.'); return; }
         if (!r.ok) throw new Error('GitHub ' + r.status);
         this.gh.sha = (await r.json()).content.sha;
-        localStorage.setItem('ft_gh_sha', this.gh.sha); localStorage.removeItem('ft_pending');
-        this.status('saved');
+        this.remoteRows = righe; LS.set('ft_gh_sha', this.gh.sha);
+        if (!this.timer) LS.del('ft_pending'); // altre modifiche in attesa: restano segnate
+        this.status(this.timer ? 'saving' : 'saved');
       } catch (e) {
         if (e instanceof TypeError) this.status('offline'); else this.status('error', e.message || String(e));
       }
     },
     cacheNow() { // copia sul dispositivo subito, così una chiusura immediata non perde nulla
       if (!this.ss) return;
-      localStorage.setItem('ft_workbook', '[' + this.ss.sheets.map((s) => JSON.stringify(s.toJSON())).join(',') + ']');
-      localStorage.setItem('ft_pending', '1');
+      if (LS.set('ft_workbook', '[' + this.ss.sheets.map((s) => JSON.stringify(s.toJSON())).join(',') + ']')) LS.set('ft_pending', '1');
     },
     dirty() {
       this.status('saving');
       if (this.backend === 'github') this.cacheNow();
       clearTimeout(this.timer);
-      this.timer = setTimeout(() => { this.chain = this.chain.then(() => this.flush()).catch(() => {}); }, this.backend === 'github' ? 4000 : 350);
+      this.timer = setTimeout(() => { this.chain = this.chain.then(() => this.flush()).catch(() => {}); }, this.backend === 'github' ? 1500 : 350);
+    },
+    /** Uscendo dall'app si salva subito, senza aspettare. */
+    saveNow() { if (this.timer) { clearTimeout(this.timer); this.chain = this.chain.then(() => this.flush()).catch(() => {}); } },
+    /** Tornando nell'app: true se nel repository c'è una versione più recente. */
+    async changed() {
+      if (this.backend !== 'github' || !this.gh.ready || this.timer || LS.get('ft_pending') === '1') return false;
+      try { const r = await fetch(this.ghUrl() + '?ref=' + encodeURIComponent(this.gh.branch), { headers: this.ghHeaders(), cache: 'no-store' }); return r.ok && (await r.json()).sha !== this.gh.sha; } catch (e) { return false; }
     },
     async flush() {
+      this.timer = null;
       if (!this.ss) return;
       const json = this.ss.sheets.map((s) => JSON.stringify(s.toJSON()));
       try {
@@ -4410,8 +4440,6 @@ const FT = (function () {
           for (let k = json.length; k < this.saved.length; k++) for (let i = 0; i < this.saved[k].n; i++) await this.coll.doc('ftsh' + k + 'c' + i).delete();
           this.saved.length = json.length;
           await this.coll.doc('ftmeta').set({ names: this.ss.sheets.map((s) => s.name), chunks, aggiornato: new Date().toISOString() });
-        } else if (this.backend === 'local') {
-          localStorage.setItem('ft_workbook', '[' + json.join(',') + ']');
         } else if (this.backend === 'github') {
           return await this.ghSave('[' + json.join(',') + ']');
         }
@@ -4423,6 +4451,11 @@ const FT = (function () {
     const bytes = new TextEncoder().encode(s); let bin = '';
     for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
     return btoa(bin);
+  }
+  function base64ToUtf8(b) {
+    const bin = atob(b.replace(/\s/g, '')), bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
   }
   function ghConfig() {
     try { const c = JSON.parse(localStorage.getItem('ft_gh') || 'null'); return c && c.repo && c.token ? c : null; } catch (e) { return null; }
@@ -4455,8 +4488,13 @@ const FT = (function () {
     const t = st === 'saving' ? 'Salvataggio…' : st === 'error' ? 'Non salvato su GitHub' + (msg ? ': ' + msg : '') : st === 'offline' ? 'Offline: salvato su questo dispositivo' : label[FT.Store.backend];
     e.textContent = t; e.title = msg || t; e.dataset.state = st === 'saved' ? (FT.Store.backend === 'memory' ? 'warn' : 'ok') : st;
   };
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState === 'hidden') { FT.Store.saveNow(); return; }
+    if (await FT.Store.changed() && !document.querySelector('.modal')) location.reload();
+  });
   window.addEventListener('online', () => { if (FT.Store.backend === 'github' && !FT.Store.gh.ready) location.reload(); });
   window.__ready = FT.start(src).then((g) => { window.__gas = g;
+    if (FT.Store.needToken || FT.Store.blocked) return;
     if (FT.Store.backend === 'github' && !FT.Store.gh.ready) FT.Store.notReady();
     else if (!FT.Store.pendingPush) FT.Store.status('saved');
   }).catch((e) => { window.__bootError = e; });
@@ -6262,8 +6300,8 @@ VIEWS.import = async function (v, p, token) {
   const spec = specs.find((x) => x.table === S.imp.table);
   const tabs = ['Soggetti', 'Servizi', 'Attivita', 'Compensi', 'Anticipi', 'AnticipoMov', 'Documenti', 'Pagamenti', 'Spese', 'Opportunita'];
   v.innerHTML =
-    '<div class="card"><h2>1 · Database</h2><p class="small">I dati sono su questo dispositivo e, se collegato, nel repository privato su GitHub (Impostazioni). Questo comando crea i fogli e le colonne mancanti e inserisce solo le impostazioni assenti: <b>non cancella né duplica nulla</b>, puoi lanciarlo quando vuoi.</p>' +
-    '<div class="row"><button class="btn primary" id="iSetup">Inizializza / verifica database</button>' + (S.boot.ss_url ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.boot.ss_url) + '">Apri il foglio</a>' : '') + '</div><div id="iSetupOut" style="margin-top:10px"></div></div>' +
+    '<div class="card"><h2>1 · Database</h2><p class="small">I dati sono nel repository privato su GitHub. Non serve usarlo a ogni apertura: questo comando crea i fogli e le colonne mancanti e inserisce solo le impostazioni assenti: <b>non cancella né duplica nulla</b>, puoi lanciarlo quando vuoi.</p>' +
+    '<div class="row"><button class="btn primary" id="iSetup">Verifica database</button>' + (S.boot.ss_url ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.boot.ss_url) + '">Apri il foglio</a>' : '') + '</div><div id="iSetupOut" style="margin-top:10px"></div></div>' +
     '<div class="card"><h2>Dati di esempio</h2><p class="small">Per provare l\'app senza digitare nulla puoi caricare qualche cliente, servizio, attività, compenso e spesa di esempio. È facoltativo: tutti i nomi finiscono con «(esempio)» e si eliminano uno per uno dalle rispettive sezioni.</p><button class="btn" id="iDemo">Carica dati di esempio</button></div>' +
 
     '<div class="card"><h2>2 · Importa da CSV</h2><p class="small">Scegli la tabella, scarica il template, compilalo (da Excel/Fogli, salva come CSV) e caricalo. Vedrai un\'anteprima e dovrai confermare: l\'importazione <b>aggiunge solo nuovi record</b>; i duplicati vengono segnalati e saltati, i record esistenti non vengono mai modificati.</p>' +
@@ -6385,8 +6423,8 @@ VIEWS.impostazioni = async function (v) {
     location.reload();
   };
   if (FT.ghConfig()) $('#ghOff', v).onclick = () => {
-    if (!window.confirm('Scollego il repository. I dati restano su questo dispositivo ma non verranno più salvati su GitHub. Continuare?')) return;
-    localStorage.removeItem('ft_gh'); localStorage.removeItem('ft_gh_sha'); localStorage.removeItem('ft_pending');
+    if (!window.confirm('Scollego il repository. I dati restano nel repository; per rivederli qui servirà di nuovo il token. Continuare?')) return;
+    ['ft_gh', 'ft_gh_sha', 'ft_pending', 'ft_workbook'].forEach((k) => localStorage.removeItem(k));
     location.reload();
   };
   $('#setSave', v).onclick = (e) => guard(e.currentTarget, async () => {
@@ -7295,10 +7333,33 @@ function openPrevisteReview(rows) {
       const g = document.getElementById('goOn'); if (g) g.onclick = start;
     });
   }
+  /** Primo avvio, o collegamento non riuscito: si chiede il token e si caricano i dati dal repository. Nessun archivio nuovo. */
+  function showConnect(msg) {
+    const c = FT.ghConfig() || { repo: 'procuremindconsulting-ux/Freelance-dati', path: 'data/workbook.json', branch: 'main', token: '' }, era = !!c.token;
+    $('#nav').innerHTML = ''; $('#title').textContent = 'Collega i dati';
+    view.innerHTML = '<form class="card" id="cnForm"><h2>' + (era ? 'Dati non raggiungibili' : 'Collega l\'archivio') + '</h2>' +
+      (msg ? '<div class="notice bad">' + esc(msg) + '</div>' : '') +
+      '<p class="small">I dati stanno solo nel repository privato su GitHub. ' + (era ? 'Non è stato modificato nulla: riprova, oppure controlla il token.' : 'Incolla il token: i dati si caricano da soli, senza ripristinare backup.') + '</p>' +
+      (era ? '<button type="button" class="btn primary block" id="cnRetry" style="margin-bottom:14px">Riprova</button>' : '') +
+      '<div class="form"><label class="fld full"><span>Repository dei dati</span><input id="cnRepo" name="username" autocomplete="username" value="' + esc(c.repo) + '"></label>' +
+      '<label class="fld full"><span>Token</span><input id="cnToken" name="password" type="password" autocomplete="current-password" value="' + esc(c.token) + '"></label></div>' +
+      '<button class="btn ' + (era ? '' : 'primary ') + 'block" style="margin-top:12px">Collega</button></form>';
+    const r = document.getElementById('cnRetry'); if (r) r.onclick = () => location.reload();
+    document.getElementById('cnForm').onsubmit = (e) => {
+      e.preventDefault();
+      const cfg = { repo: $('#cnRepo').value.trim(), path: c.path, branch: c.branch, token: $('#cnToken').value.trim() };
+      if (!/^[^/\s]+\/[^/\s]+$/.test(cfg.repo) || !cfg.token) { toast('Servono repository (utente/nome) e token.', 'err'); return; }
+      try { localStorage.setItem('ft_gh', JSON.stringify(cfg)); localStorage.removeItem('ft_gh_sha'); }
+      catch (x) { toast('Questo browser non permette di ricordare il token (navigazione privata?).', 'err'); return; }
+      location.reload();
+    };
+  }
   async function start() {
     view.innerHTML = '<div class="splash"><div class="spinner"></div>Caricamento…</div>';
     try {
       busy(true);
+      await window.__ready;
+      if (FT.Store.needToken || FT.Store.blocked) { FT.Store.status('error', FT.Store.needToken ? 'non collegato' : FT.Store.blocked); showConnect(FT.Store.blocked); return; }
       const b = await api('bootstrap');
       S.boot = b;
       if (!b.initialized) {

@@ -33,10 +33,11 @@ Il backup contiene dati personali: non va caricato in questo repository, che è 
 
 ## Come funziona il salvataggio
 
-- Ogni modifica viene salvata subito sul dispositivo e poi inviata a GitHub dopo qualche secondo.
-- Ogni salvataggio su GitHub è un commit: lo storico git contiene le versioni precedenti dei dati.
-- Se il repository cambia da un altro dispositivo mentre questo ha modifiche non inviate, l'app chiede quale versione tenere.
-- Senza rete le modifiche restano sul dispositivo e vengono inviate al ritorno della connessione.
+- L'archivio è il file nel repository privato: a ogni apertura l'app legge da lì, a ogni modifica salva lì. Senza collegamento chiede il token e non crea archivi nuovi.
+- Sul dispositivo restano solo il token e una copia temporanea per lavorare senza rete.
+- Se la lettura da GitHub non riesce, l'app mostra l'errore e non salva nulla. Un archivio vuoto non sovrascrive mai uno pieno.
+- Se i dati cambiano da un altro dispositivo, tornando nell'app vengono ricaricati.
+- Ogni salvataggio è un commit: le versioni precedenti si recuperano dallo storico del repository dei dati.
 
 ## Installazione sul telefono
 

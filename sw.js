@@ -1,6 +1,6 @@
 // Service worker di Freelance Tracker: cache dell'app shell per l'uso offline.
 // I dati non stanno qui: sono in localStorage della pagina. Incrementare CACHE a ogni modifica dei file.
-const CACHE = 'freelance-tracker-v6';
+const CACHE = 'freelance-tracker-v7';
 const SHELL = [
   './',
   './index.html',
