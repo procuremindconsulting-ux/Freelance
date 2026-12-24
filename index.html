@@ -3231,8 +3231,13 @@ function importJson_(text, filename, commit) {
     return out;
   }
   var tot = 0;
+  // archivio vuoto: si riportano anche le impostazioni (categorie, colori, trattamenti fiscali); altrimenti restano quelle attuali
+  if (b.impostazioni && !BACKUP_TABLES.some(function (t) { return readTable_(t).length > 0; })) {
+    var imp = {}; Object.keys(b.impostazioni).forEach(function (k) { if (b.impostazioni[k] !== '' && b.impostazioni[k] !== null) imp[k] = b.impostazioni[k]; });
+    saveSettings_(imp); out.impostazioni = true;
+  }
   BACKUP_TABLES.forEach(function (t) { if (plan[t].length) { insertMany_(t, plan[t]); tot += plan[t].length; } });
-  out.esito = 'completata'; out.inserite = tot; out.messaggio = tot + ' record ripristinati (i record già presenti non sono stati toccati).';
+  out.esito = 'completata'; out.inserite = tot; out.messaggio = tot + ' record ripristinati (i record già presenti non sono stati toccati)' + (out.impostazioni ? ', impostazioni comprese.' : '.');
   var dupTot = 0; Object.keys(dup).forEach(function (k) { dupTot += dup[k]; });
   logImport_('JSON', filename, 'ripristino', { righe: tot + dupTot, duplicate: dupTot, errori: 0 }, tot, 'completata');
   return out;
@@ -4226,7 +4231,7 @@ const FT = (function () {
     const PropertiesService = { getScriptProperties() { return { getProperty: (k) => (k in props ? props[k] : null), setProperty: (k, v) => { props[k] = v; } }; } };
     const LockService = { getScriptLock() { return { waitLock() {}, releaseLock() {} }; } };
     const Utilities = { getUuid: uuid, formatDate: (d, tz, f) => fmtInTz(d, tz, f), sleep() {} };
-    const Session = { getEffectiveUser: () => ({ getEmail: () => 'artefatto' }), getActiveUser: () => ({ getEmail: () => 'artefatto' }) };
+    const Session = { getEffectiveUser: () => ({ getEmail: () => '' }), getActiveUser: () => ({ getEmail: () => '' }) };
     const nope = () => { throw new Error('Salvataggio su Drive non disponibile nella versione di prova'); };
     const DriveApp = { getFileById: nope, getRootFolder: nope };
     const ScriptApp = { getService: () => ({ getUrl: () => '' }) };
@@ -4281,10 +4286,26 @@ const FT = (function () {
     ghHeaders(accept) {
       return { Authorization: 'Bearer ' + this.gh.token, Accept: accept || 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' };
     },
+    /** GitHub risponde 404 sia se manca il file sia se manca il branch o l'accesso: qui si distinguono i casi. */
+    async ghFallbackBranch() {
+      const base = 'https://api.github.com/repos/' + this.gh.repo.split('/').map(encodeURIComponent).join('/');
+      const b = await fetch(base + '/branches/' + encodeURIComponent(this.gh.branch), { headers: this.ghHeaders() });
+      if (b.ok) return null;
+      const r = await fetch(base, { headers: this.ghHeaders() });
+      if (!r.ok) throw new Error('Repository dei dati non trovato, o token senza accesso (GitHub ' + r.status + ')');
+      const def = (await r.json()).default_branch;
+      return def && def !== this.gh.branch ? def : null;
+    },
     async ghFetch() {
       const url = this.ghUrl() + '?ref=' + encodeURIComponent(this.gh.branch);
       const meta = await fetch(url, { headers: this.ghHeaders() });
-      if (meta.status === 404) return { missing: true };
+      if (meta.status === 404) {
+        const alt = await this.ghFallbackBranch();
+        if (!alt) return { missing: true }; // branch giusto, il file non c'è ancora: lo crea il primo salvataggio
+        this.gh.branch = alt;
+        const cfg = ghConfig(); if (cfg) { cfg.branch = alt; localStorage.setItem('ft_gh', JSON.stringify(cfg)); }
+        return this.ghFetch();
+      }
       if (!meta.ok) throw new Error('GitHub ' + meta.status + (meta.status === 401 || meta.status === 403 ? ': token non valido o senza permessi' : ''));
       const info = await meta.json();
       const raw = await fetch(url, { headers: this.ghHeaders('application/vnd.github.raw+json') });
@@ -4299,7 +4320,7 @@ const FT = (function () {
       let remote;
       try { remote = await this.ghFetch(); }
       catch (e) {
-        this.status(e instanceof TypeError ? 'offline' : 'error', e instanceof TypeError ? '' : (e.message || String(e)));
+        this.loadError = e instanceof TypeError ? '' : (e.message || String(e));
         return cached; // niente rete: si lavora sulla copia del dispositivo, poi si risincronizza
       }
       if (remote.missing) { this.gh.ready = true; this.gh.sha = null; this.pendingPush = !!cached; return cached; }
@@ -4315,8 +4336,9 @@ const FT = (function () {
       localStorage.setItem('ft_workbook', remote.text);
       return remote.sheets;
     },
+    notReady() { if (this.loadError) this.status('error', this.loadError); else this.status('offline'); },
     async ghSave(text) {
-      if (!this.gh.ready) { this.status('offline'); return; }
+      if (!this.gh.ready) { this.notReady(); return; }
       try {
         const body = { message: 'Aggiornamento dati ' + new Date().toISOString(), content: utf8ToBase64(text), branch: this.gh.branch };
         if (this.gh.sha) body.sha = this.gh.sha;
@@ -4401,11 +4423,14 @@ const FT = (function () {
   const el = () => document.getElementById('saveState');
   FT.Store.status = function (st, msg) {
     const e = el(); if (!e) return;
-    const t = st === 'saving' ? 'Salvataggio…' : st === 'error' ? 'Errore di salvataggio' : st === 'offline' ? 'Offline: salvato su questo dispositivo' : label[FT.Store.backend];
+    const t = st === 'saving' ? 'Salvataggio…' : st === 'error' ? 'Non salvato su GitHub' + (msg ? ': ' + msg : '') : st === 'offline' ? 'Offline: salvato su questo dispositivo' : label[FT.Store.backend];
     e.textContent = t; e.title = msg || t; e.dataset.state = st === 'saved' ? (FT.Store.backend === 'memory' ? 'warn' : 'ok') : st;
   };
   window.addEventListener('online', () => { if (FT.Store.backend === 'github' && !FT.Store.gh.ready) location.reload(); });
-  window.__ready = FT.start(src).then((g) => { window.__gas = g; FT.Store.status('saved'); }).catch((e) => { window.__bootError = e; });
+  window.__ready = FT.start(src).then((g) => { window.__gas = g;
+    if (FT.Store.backend === 'github' && !FT.Store.gh.ready) FT.Store.notReady();
+    else if (!FT.Store.pendingPush) FT.Store.status('saved');
+  }).catch((e) => { window.__bootError = e; });
   window.google = { script: {} };
   Object.defineProperty(window.google.script, 'run', {
     get() {
@@ -6208,7 +6233,7 @@ VIEWS.import = async function (v, p, token) {
   const spec = specs.find((x) => x.table === S.imp.table);
   const tabs = ['Soggetti', 'Servizi', 'Attivita', 'Compensi', 'Anticipi', 'AnticipoMov', 'Documenti', 'Pagamenti', 'Spese', 'Opportunita'];
   v.innerHTML =
-    '<div class="card"><h2>1 · Database</h2><p class="small">In questa versione di prova i dati sono salvati nell\'archivio privato dell\'artefatto (non su Google Sheets). Questo comando crea i fogli e le colonne mancanti e inserisce solo le impostazioni assenti: <b>non cancella né duplica nulla</b>, puoi lanciarlo quando vuoi.</p>' +
+    '<div class="card"><h2>1 · Database</h2><p class="small">I dati sono su questo dispositivo e, se collegato, nel repository privato su GitHub (Impostazioni). Questo comando crea i fogli e le colonne mancanti e inserisce solo le impostazioni assenti: <b>non cancella né duplica nulla</b>, puoi lanciarlo quando vuoi.</p>' +
     '<div class="row"><button class="btn primary" id="iSetup">Inizializza / verifica database</button>' + (S.boot.ss_url ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(S.boot.ss_url) + '">Apri il foglio</a>' : '') + '</div><div id="iSetupOut" style="margin-top:10px"></div></div>' +
     '<div class="card"><h2>Dati di esempio</h2><p class="small">Per provare l\'app senza digitare nulla puoi caricare qualche cliente, servizio, attività, compenso e spesa di esempio. È facoltativo: tutti i nomi finiscono con «(esempio)» e si eliminano uno per uno dalle rispettive sezioni.</p><button class="btn" id="iDemo">Carica dati di esempio</button></div>' +
 
@@ -6222,7 +6247,7 @@ VIEWS.import = async function (v, p, token) {
     '<div class="card"><h2>3 · Esporta CSV</h2><p class="small">Un file per ogni registro, con tutte le colonne e gli ID: si può reimportare senza creare duplicati.</p><div class="row">' +
     tabs.concat(['Timer']).map((t) => '<button class="btn sm" data-exp="' + t + '">⬇ ' + esc(t) + '</button>').join('') + '</div></div>' +
 
-    '<div class="card"><h2>4 · Backup completo (JSON)</h2><p class="small">Contiene tutte le tabelle e la versione dello schema. Conserva i backup in una cartella Drive. Il ripristino <b>aggiunge solo i record mancanti</b> dopo aver validato schema e riferimenti; se c\'è un errore non scrive nulla.</p>' +
+    '<div class="card"><h2>4 · Backup completo (JSON)</h2><p class="small">Contiene tutte le tabelle e la versione dello schema. Contiene dati personali: non caricarlo in un repository pubblico. Il ripristino <b>aggiunge solo i record mancanti</b> (in un archivio vuoto riporta anche le impostazioni) dopo aver validato schema e riferimenti; se c\'è un errore non scrive nulla.</p>' +
     '<div class="row"><button class="btn primary" id="bkDown">⬇ Scarica backup</button></div><div id="bkOut" style="margin-top:10px"></div>' +
     '<label class="fld" style="margin-top:12px"><span>Ripristina da backup JSON</span><input type="file" id="bkFile" accept=".json,application/json"></label><div id="bkPrev"></div></div>' +
 
@@ -6302,7 +6327,7 @@ VIEWS.impostazioni = async function (v) {
     '<div class="full"><div class="small muted" style="margin-bottom:6px">Colore di ogni categoria (si vede sulle attività e sui servizi)</div><div id="catColors"></div></div>' +
     fArea('categorie_spesa', 'Categorie di spesa (separate da virgola)', s.categorie_spesa, { cls: 'full', rows: 2 }) +
     '</div></div><div class="row"><button class="btn primary" id="setSave">Salva impostazioni</button></div>' +
-    '<div class="card" style="margin-top:12px"><h2>Informazioni</h2><p class="small">Account: <b>' + esc(S.boot.email || 'n.d.') + '</b><br>Fuso orario: Europe/Rome · Valuta: euro<br>Versione schema dati: ' + esc(s.schema_version) + '<br>' + (S.boot.ss_url ? '<a href="' + esc(S.boot.ss_url) + '" target="_blank" rel="noopener">Apri il Google Sheet database</a>' : '') + '</p>' +
+    '<div class="card" style="margin-top:12px"><h2>Informazioni</h2><p class="small">Fuso orario: Europe/Rome · Valuta: euro<br>Versione schema dati: ' + esc(s.schema_version) + '<br>' + (S.boot.ss_url ? '<a href="' + esc(S.boot.ss_url) + '" target="_blank" rel="noopener">Apri il Google Sheet database</a>' : '') + '</p>' +
     '<p class="small muted">Freelance Tracker è un gestionale personale: non sostituisce la contabilità ufficiale né il commercialista. Le impostazioni fiscali sono tue scelte configurabili e non vengono mai dedotte automaticamente.</p></div>' +
     '';
   const colors = Object.assign({}, catColorMap());
@@ -6314,7 +6339,7 @@ VIEWS.impostazioni = async function (v) {
   $('#catColors', v).addEventListener('click', (e) => { const b = e.target.closest('[data-col]'); if (b) { colors[b.dataset.cat] = b.dataset.col; paintColors(); } });
   $('#regList', v).addEventListener('click', (e) => { const d = e.target.closest('[data-regdel]'); if (d) d.closest('.reg-row').remove(); });
   $('#regAdd', v).onclick = () => { $('#regList', v).insertAdjacentHTML('beforeend', regRow({ nome: '', fattura: 'si', accantonamento_pct: 0, ritenuta_pct: null })); };
-  const ghc = FT.ghConfig() || { repo: '', path: 'data/workbook.json', branch: 'main', token: '' };
+  const ghc = FT.ghConfig() || { repo: 'procuremindconsulting-ux/Freelance-dati', path: 'data/workbook.json', branch: 'main', token: '' };
   v.insertAdjacentHTML('beforeend', '<div class="card" style="margin-top:12px"><h2>Archivio dati su GitHub</h2>' +
     '<p class="small">I dati sono in un file JSON nel repository privato indicato, così li vedi su tutti i dispositivi. Il token resta solo su questo dispositivo.</p>' +
     '<div class="form">' +
@@ -7237,7 +7262,7 @@ function openPrevisteReview(rows) {
     document.getElementById('doSetup').onclick = (e) => guard(e.currentTarget, async () => {
       const r = await call('setup');
       document.getElementById('setupOut').innerHTML = '<div class="notice ' + (r.ok ? 'ok' : 'bad') + '">' + esc(r.messaggio) + '</div><div class="log">' + r.log.map((x) => '<div>• ' + esc(x) + '</div>').join('') + '</div>' +
-        (r.ok ? '<p><a href="' + esc(r.url) + '" target="_blank" rel="noopener">Apri il foglio database</a></p><button class="btn primary block" id="goOn">Continua</button>' : '');
+        (r.ok ? '<button class="btn primary block" id="goOn">Continua</button>' : '');
       const g = document.getElementById('goOn'); if (g) g.onclick = start;
     });
   }

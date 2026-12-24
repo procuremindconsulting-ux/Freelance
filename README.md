@@ -6,7 +6,7 @@ Questo repository contiene solo il codice dell'app. I dati stanno nel repository
 
 ## Pubblicazione
 
-Pages serve la cartella radice del branch `claude/sweet-ptolemy-26aoqp` del repository `Freelance` (*Settings → Pages → Deploy from a branch*).
+Ogni push su `main` pubblica l'app su GitHub Pages con il workflow `.github/workflows/pages.yml` (*Settings → Pages → Source: GitHub Actions*), come per le altre app.
 
 ## Collegamento al repository dei dati
 
@@ -14,7 +14,7 @@ Al primo avvio, in **Altro → Impostazioni → Archivio dati su GitHub**, inser
 
 - **Repository:** `procuremindconsulting-ux/Freelance-dati`
 - **File:** `data/workbook.json`
-- **Branch:** `main`
+- **Branch:** `main` (se non esiste, l'app usa da sola il branch predefinito del repository)
 - **Token:** un token fine-grained creato così:
   1. GitHub → *Settings → Developer settings → Personal access tokens → Fine-grained tokens*
   2. *Repository access:* solo `Freelance-dati`
@@ -23,6 +23,13 @@ Al primo avvio, in **Altro → Impostazioni → Archivio dati su GitHub**, inser
 Il token resta solo nel browser di quel dispositivo. Non va mai inserito in un file del repository.
 
 Senza collegamento l'app salva i dati solo sul dispositivo.
+
+## Portare i dati da una versione precedente
+
+1. Nella vecchia app: *Importazione ed esportazione → Scarica backup*.
+2. In questa app, dopo il collegamento a GitHub: *Importazione ed esportazione → Ripristina da backup JSON → Conferma*. In un archivio vuoto vengono riportate anche le impostazioni.
+
+Il backup contiene dati personali: non va caricato in questo repository, che è pubblico.
 
 ## Come funziona il salvataggio
 
