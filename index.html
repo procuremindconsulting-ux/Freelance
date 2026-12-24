@@ -652,6 +652,7 @@ function compensoView_(c, ctx) {
     id: c.id,
     importo: imp,
     incassato: inc,
+    coperto: round2_(Math.min(imp, sumField_((ctx.payByC[c.id] || []).filter(function (p) { return p.anticipo_id; }), 'importo'))), // quota pagata con anticipi
     sconto: scn,
     residuo: round2_(Math.max(0, due - inc)),
     eccedenza: round2_(Math.max(0, inc - due)),
@@ -699,6 +700,26 @@ function anticipoView_(a, ctx) {
   return { id: a.id, importo: round2_(imp), usato: round2_(appR), rimborsi: round2_(rimb), residuo: round2_(Math.max(0, imp - appR)),
     da_fatturare: round2_(imp - appA), da_scalare: round2_(rimb - appR), pagato: round2_(pagA), da_incassare: round2_(dinc), fatturato: imp > 0 && appA + 0.004 >= imp,
     chiuso: aperti === 0, aperti: aperti, prossima_scadenza: prossima, n: movs.length };
+}
+
+/**
+ * Parte di ogni movimento applicato NON assegnata ai compensi. Un pagamento con anticipo_id è la quota di un anticipo già
+ * incassato attribuita a un compenso: è denaro già contato nel compenso, quindi non va sommato di nuovo come anticipo né
+ * scalato di nuovo come rimborso. Restituisce {idMovimento: importo libero, sempre positivo}.
+ */
+function movLiberi_(movs, pagamenti) {
+  var restoA = {}, restoR = {}, out = {};
+  (pagamenti || []).forEach(function (p) {
+    if (!p.anticipo_id) return;
+    restoA[p.anticipo_id] = (restoA[p.anticipo_id] || 0) + num_(p.importo); restoR[p.anticipo_id] = restoA[p.anticipo_id];
+  });
+  (movs || []).forEach(function (m) {
+    var v = Math.abs(num_(m.importo)), resto = m.tipo === 'rimborso' ? restoR : restoA;
+    if (m.stato !== 'applicato' || (m.tipo !== 'rimborso' && !m.pagato_il)) { out[m.id] = v; return; }
+    var u = Math.min(v, resto[m.anticipo_id] || 0);
+    resto[m.anticipo_id] = (resto[m.anticipo_id] || 0) - u; out[m.id] = round2_(v - u);
+  });
+  return out;
 }
 
 /** Stato derivato mostrato nella scheda attività. */
@@ -819,14 +840,14 @@ function buildReport_(data, settings, f, today, gran) {
     if (m.tipo === 'rimborso') ant += -v; else antF += v;
   });
   // anticipi e rimborsi già in fattura (per data della fattura): entrano in fatturato e incassato, e nelle trattenute
-  var mAnt = 0, mRimb = 0, mPagati = 0, mNonPagati = 0;
+  var mAnt = 0, mRimb = 0, mRimbLib = 0, mPagati = 0, mNonPagati = 0, lib = movLiberi_(data.movimenti, data.pagamenti);
   if (!f.servizio_id && !f.opportunita_id && !f.categoria) {
     var regsM = { regimi: parseRegimi_(settings) }, defM = defaultRegime_(settings), antById = indexBy_(data.anticipi, 'id');
     (data.movimenti || []).forEach(function (m) {
       if (m.stato !== 'applicato' || !inRange_(m.fattura_data, f.from, f.to)) return;
       if ((f.committente_id && m.committente_id !== f.committente_id) || (f.cliente_id && m.cliente_id !== f.cliente_id)) return;
       var v = num_(m.importo), ga = antById[m.anticipo_id], reg = (ga && regimeByName_(regsM, ga.trattamento_fiscale)) || defM;
-      if (m.tipo === 'rimborso') mRimb += -v; else { mAnt += v; if (m.pagato_il) mPagati += v; else mNonPagati += v; }
+      if (m.tipo === 'rimborso') { mRimb += -v; mRimbLib += lib[m.id]; } else { mAnt += v; if (m.pagato_il) mPagati += lib[m.id]; else mNonPagati += v; }
       acc += v * (reg ? reg.accantonamento_pct : 0) / 100; rit += v * (reg && reg.ritenuta_pct > 0 ? reg.ritenuta_pct : 0) / 100;
     });
   }
@@ -845,7 +866,7 @@ function buildReport_(data, settings, f, today, gran) {
   tot.anticipi_fatturati = round2_(mAnt); tot.rimborsi_scalati = round2_(mRimb); tot.anticipi_pagati = round2_(mPagati); tot.anticipi_da_incassare = round2_(mNonPagati);
   tot.documentato = round2_(tot.documentato + mAnt - mRimb); // l'anticipo fatturato conta come fatturato; il rimborso scalato come riga negativa della fattura
   tot.incassato = round2_(tot.incassato + mPagati);
-  tot.residuo = round2_(tot.residuo + mNonPagati - mRimb);
+  tot.residuo = round2_(tot.residuo + mNonPagati - mRimbLib);
   tot.sconti = round2_(scn);
   tot.accantonamento = round2_(acc);
   tot.ritenuta_stimata = round2_(rit);
@@ -1916,7 +1937,7 @@ function removeRecord_(table, id) {
       break;
     }
     case 'Anticipi': {
-      if (countRefs_('Pagamenti', 'anticipo_id', id)) block('L\'anticipo ha incassi registrati sui compensi (assegnazioni del modello precedente): eliminali prima dalla scheda del compenso.');
+      if (countRefs_('Pagamenti', 'anticipo_id', id)) block('L\'anticipo ha incassi registrati sui compensi (attività coperte dall\'anticipo): eliminali prima dalla scheda del compenso.');
       var movs = readTable_('AnticipoMov').filter(function (x) { return x.anticipo_id === id; });
       if (movs.some(function (x) { return x.stato === 'applicato'; })) block('L\'anticipo ha movimenti già applicati a una fattura: annulla prima le applicazioni dal suo dettaglio.');
       movs.forEach(function (x) { deleteRecord_('AnticipoMov', x.id); });
@@ -2139,6 +2160,8 @@ function reportCompensi_(p) {
   var comps = p.nessun_compenso ? [] : compensiFiltrati_(f).filter(function (c) { return !ids || pick[c.id]; });
   var tree = anticipiAperti_();
   if (!comps.length && !tree.length) throw new AppError('VALIDAZIONE', 'Nessun compenso da includere nel report.');
+  function imp_(c) { return round2_(num_(c.importo_lordo) - c._v.coperto); } // quanto resta oltre alla quota coperta da anticipi
+  if (!ids) comps = comps.filter(function (c) { return !(c._v.coperto > 0 && imp_(c) <= 0.004); });
   var groups = {}, order = [], tot = { n: 0, giornate: 0, ore: 0, importo: 0 }, dmin = '', dmax = '', acc = 0, rit = 0;
   comps.forEach(function (c) {
     var att = attById[c.attivita_id] || null;
@@ -2152,16 +2175,17 @@ function reportCompensi_(p) {
       if (modo === 'giornaliera' && !isBlank_(att.quantita)) { gg = num_(att.quantita); ore = gg * gmin / 60; }
       else { ore = min / 60; gg = min / gmin; }
     }
-    var key = [srv ? srv.codice || srv.id : (att ? '' : 'manuale'), modo, tar === null ? '' : tar].join('|');
+    var key = [srv ? srv.codice || srv.id : (att ? '' : 'manuale'), modo, tar === null ? '' : tar, c._v.coperto > 0 ? 'saldo' : ''].join('|');
     var g = groups[key];
     if (!g) {
-      g = groups[key] = { codice: srv ? (srv.codice || '') : '', servizio: srv ? srv.nome : (att ? (att.descrizione || 'Attività senza servizio') : 'Compensi manuali'), modalita: modo, tariffa: tar, n: 0, giornate: 0, ore: 0, importo: 0 };
+      g = groups[key] = { codice: srv ? (srv.codice || '') : '', servizio: (srv ? srv.nome : (att ? (att.descrizione || 'Attività senza servizio') : 'Compensi manuali')) + (c._v.coperto > 0 ? ' (saldo oltre anticipo)' : ''), modalita: modo, tariffa: tar, n: 0, giornate: 0, ore: 0, importo: 0 };
       order.push(key);
     }
-    var imp = num_(c.importo_lordo);
+    var imp = imp_(c);
     g.n++; g.giornate += gg; g.ore += ore; g.importo += imp;
     tot.n++; tot.giornate += gg; tot.ore += ore; tot.importo += imp;
-    acc += c._v.accantonamento; rit += c._v.ritenuta;
+    var quota = num_(c.importo_lordo) ? imp / num_(c.importo_lordo) : 1;
+    acc += c._v.accantonamento * quota; rit += c._v.ritenuta * quota;
     if (!dmin || c.data_maturazione < dmin) dmin = c.data_maturazione;
     if (!dmax || c.data_maturazione > dmax) dmax = c.data_maturazione;
   });
@@ -2177,22 +2201,22 @@ function reportCompensi_(p) {
   if (scPct < 0 || scPct > 100) throw new AppError('VALIDAZIONE', 'Lo sconto in % deve essere tra 0 e 100.');
   if (scEur < 0) throw new AppError('VALIDAZIONE', 'Lo sconto in € non può essere negativo.');
   var pl = comps.filter(function (c) { return pctSet[c.id]; }), el = comps.filter(function (c) { return eurSet[c.id]; });
-  var baseE = el.reduce(function (t, c) { return t + num_(c.importo_lordo); }, 0);
+  var baseE = el.reduce(function (t, c) { return t + imp_(c); }, 0);
   if (scPct > 0 && !pl.length) throw new AppError('VALIDAZIONE', 'Spunta almeno un compenso a cui applicare lo sconto in %.');
   if (scEur > 0 && !el.length) throw new AppError('VALIDAZIONE', 'Spunta almeno un compenso a cui applicare lo sconto in €.');
   if (scEur > baseE + 0.004) throw new AppError('VALIDAZIONE', 'Lo sconto in € (' + eurTxt_(scEur) + ') supera l\'importo dei compensi a cui si applica (' + eurTxt_(baseE) + ').');
-  if (scPct > 0) pl.forEach(function (c) { var d = round2_(num_(c.importo_lordo) * scPct / 100); scMap[c.id] = (scMap[c.id] || 0) + d; scontoPct += d; });
+  if (scPct > 0) pl.forEach(function (c) { var d = round2_(imp_(c) * scPct / 100); scMap[c.id] = (scMap[c.id] || 0) + d; scontoPct += d; });
   if (scEur > 0) {
     var left = round2_(scEur);
     el.forEach(function (c, k) {
-      var d = k === el.length - 1 ? left : Math.min(left, round2_(scEur * num_(c.importo_lordo) / baseE));
+      var d = k === el.length - 1 ? left : Math.min(left, round2_(scEur * imp_(c) / baseE));
       left = round2_(left - d); scMap[c.id] = (scMap[c.id] || 0) + d; scontoEur += d;
     });
   }
   comps.forEach(function (c) {
     var d = scMap[c.id] || 0;
     if (!d) return;
-    if (d > num_(c.importo_lordo) + 0.004) throw new AppError('VALIDAZIONE', 'Lo sconto supera il compenso «' + (c.descrizione || c.id) + '».');
+    if (d > imp_(c) + 0.004) throw new AppError('VALIDAZIONE', 'Lo sconto supera il compenso «' + (c.descrizione || c.id) + '».');
     acc -= d * (c._v.accantonamento_pct || 0) / 100; rit -= d * (c._v.ritenuta_pct || 0) / 100; // le percentuali si applicano al netto dello sconto
   });
   var sconto = round2_(scontoPct + scontoEur);
@@ -3836,8 +3860,10 @@ function planEvents_(P) {
   // anticipi (modello a movimenti, tabella AnticipoMov): un anticipo fatturato e incassato è denaro già arrivato
   // (alla data di incasso). Un anticipo fatturato e non ancora incassato, e un rimborso scalato (importo negativo),
   // entrano nella stima come nel «da incassare» dell'app, nel mese della fattura + ritardo.
+  // La parte già assegnata ai compensi è tra gli incassi registrati qui sopra: non si conta due volte.
+  var lib = movLiberi_(P.data.movimenti, P.data.pagamenti);
   (P.data.movimenti || []).forEach(function (m) {
-    var v = num_(m.importo);
+    var v = (m.tipo === 'rimborso' ? -1 : 1) * lib[m.id];
     if (m.stato !== 'applicato' || !v) return;
     if (m.tipo === 'anticipo' && m.pagato_il) {
       ev.push({ tipo: 'introito', fonte: 'anticipo', stato: 'reale', data: m.pagato_il, m: m.pagato_il.slice(0, 7), categoria: PLAN_CAT_ANTICIPI, importo: v, rif: m.id });
@@ -5614,7 +5640,7 @@ async function openAnticipo(id, done) {
     (a.note ? '<div class="small muted" style="margin-bottom:8px">' + esc(a.note) + '</div>' : '') +
     '<div class="row" style="margin-bottom:10px"><button class="btn sm primary" id="aEd">Modifica</button></div>' +
     '<h3>Movimenti</h3>' + (ms.length ? ms.map((x) => movItem(x, a.id, true)).join('') : '<div class="muted small">Anticipo precedente: nessun movimento. Aprilo con «Modifica» per aggiungerli.</div>') +
-    (d.assegnazioni && d.assegnazioni.length ? '<h3 style="margin-top:12px">Incassi assegnati ai compensi (modello precedente)</h3>' + d.assegnazioni.map((x) => '<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">' + dIt(x.data_compenso) + ' · ' + esc(x.descrizione) + ' · <b>' + eur(x.importo) + '</b></div>').join('') : '');
+    (d.assegnazioni && d.assegnazioni.length ? '<h3 style="margin-top:12px">Attività coperte da questo anticipo</h3>' + d.assegnazioni.map((x) => '<div class="small" style="padding:4px 0;border-bottom:1px solid var(--line)">' + dIt(x.data_compenso) + ' · ' + esc(x.descrizione) + ' · <b>' + eur(x.importo) + '</b></div>').join('') : '');
   const m = openModal({ title: 'Anticipo del ' + dIt(a.data), body });
   $('#aEd', m.body).onclick = () => { m.close(); openAnticipoForm(a.id, null, done); };
   $$('[data-pay]', m.body).forEach((b) => { b.onclick = () => {
